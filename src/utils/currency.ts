@@ -13,3 +13,14 @@ export function getCurrencySymbol(code?: string): string {
   const currency = currencies.find(c => c.code === code);
   return currency ? currency.symbol : '$';
 }
+
+
+/** "₹11,700.00": grouped digits, always unsigned. Say the direction in words or with a sign at the call site. */
+export function formatMoney(amount: number, code?: string): string {
+  const digits = code === 'JPY' ? 0 : 2;
+  const value = Math.abs(amount).toLocaleString(code === 'INR' ? 'en-IN' : 'en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return `${getCurrencySymbol(code)}${value}`;
+}
