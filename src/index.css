@@ -177,6 +177,15 @@ select {
   padding-right: 2.5rem;
 }
 
+/* ─── Amount fields: no spinner arrows ─── */
+input[type="number"] {
+  appearance: textfield;
+}
+input[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
 /* ─── Focus ring ─── */
 input:focus, select:focus, textarea:focus {
   box-shadow: 0 0 0 3px rgba(5, 102, 99, 0.15);

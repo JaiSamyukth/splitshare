@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
-import { FolderPlus, Users, Check, X, Settings, UserPlus, UserMinus, AlertTriangle, Loader2, ChevronRight } from 'lucide-react';
+import { FolderPlus, Users, X, UserPlus, UserMinus, AlertTriangle, Loader2, ChevronRight, Plus } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { getCurrencySymbol } from '../utils/currency';
+import { formatMoney } from '../utils/currency';
+import { EmptyState, ListSkeleton, PageHeader } from '../components/ui';
 
 export default function Groups() {
-  const { groups, users, createGroup, acceptGroupInvite, rejectGroupInvite, expenses, removeGroupMember, inviteToGroup, deleteGroup, getUserByEmail } = useData();
+  const { groups, users, createGroup, acceptGroupInvite, rejectGroupInvite, expenses, removeGroupMember, inviteToGroup, deleteGroup, getUserByEmail, loading } = useData();
   const { currentUser, userProfile } = useAuth();
   
   const [name, setName] = useState('');
@@ -22,10 +23,6 @@ export default function Groups() {
   const [inviteEmail, setInviteEmail] = useState('');
 
   if (!currentUser) return null;
-
-  const currencySymbol = getCurrencySymbol(userProfile?.currency);
-
-
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,16 +44,6 @@ export default function Groups() {
     }
   };
 
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    show: { opacity: 1, transition: { staggerChildren: 0.05 } }
-  };
-
-  const itemVariants = {
-    hidden: { opacity: 0, y: 10 },
-    show: { opacity: 1, y: 0 }
-  };
-
   const getGroupBalance = (groupId: string) => {
     let net = 0;
     expenses.filter(e => e.groupId === groupId).forEach(exp => {
@@ -72,22 +59,23 @@ export default function Groups() {
   const activeGroups = groups.filter(g => g.members.includes(currentUser.uid));
   const currentManagingGroup = groups.find(g => g.id === managingGroupId);
 
-  const groupColors = ['from-indigo-50 to-indigo-100', 'from-violet-50 to-violet-100', 'from-sky-50 to-sky-100', 'from-amber-50 to-amber-100', 'from-rose-50 to-rose-100'];
-  const groupIconColors = ['text-indigo-600', 'text-violet-600', 'text-sky-600', 'text-amber-600', 'text-rose-600'];
-
   return (
-    <div className="space-y-6 sm:space-y-8 max-w-lg mx-auto pb-[calc(4rem+env(safe-area-inset-bottom))]">
-      <div className="flex items-center justify-between px-1">
-        <h1 className="text-3xl font-bold tracking-tight text-[#044d4b]">Groups</h1>
-        <span className="text-[10px] font-bold uppercase tracking-widest text-[#798a83] mb-1">Network List</span>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Groups"
+        action={!isCreating && activeGroups.length > 0 && (
+          <button type="button" onClick={() => setIsCreating(true)} className="btn-primary">
+            <Plus className="h-4 w-4" />
+            New group
+          </button>
+        )}
+      />
 
       {/* Group Invitations */}
       {pendingGroups.length > 0 && (
-        <div className="glass-strong rounded-3xl p-4 mb-6 relative overflow-hidden card-hover">
-          <div className="absolute top-0 left-0 w-1 h-full bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.8)]" />
-          <h3 className="text-sm font-bold text-[#1a2d2a] mb-3 ml-2">Invitations ({pendingGroups.length})</h3>
-          <ul className="space-y-2 ml-2">
+        <div className="card p-4">
+          <h3 className="text-sm font-bold text-[#1a2d2a] mb-3">Invitations ({pendingGroups.length})</h3>
+          <ul className="space-y-2">
             {pendingGroups.map((group) => {
               const creator = users[group.createdBy];
               return (
@@ -102,8 +90,8 @@ export default function Groups() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button onClick={() => acceptGroupInvite(group.id)} className="p-2 gradient-brand text-white rounded-xl shadow-md shadow-[var(--color-brand)]/20 active-bounce"><Check className="h-4 w-4" /></button>
-                    <button onClick={() => rejectGroupInvite(group.id)} className="p-2 bg-slate-100 text-slate-600 rounded-xl hover:bg-slate-200 transition-colors shadow-sm active-bounce"><X className="h-4 w-4" /></button>
+                    <button onClick={() => acceptGroupInvite(group.id)} className="btn-primary px-4">Join</button>
+                    <button onClick={() => rejectGroupInvite(group.id)} className="btn-secondary px-4">Decline</button>
                   </div>
                 </li>
               );
@@ -119,9 +107,9 @@ export default function Groups() {
             initial={{ opacity: 0, height: 0, scale: 0.95 }}
             animate={{ opacity: 1, height: 'auto', scale: 1 }}
             exit={{ opacity: 0, height: 0, scale: 0.95 }}
-            className="overflow-hidden mb-6"
+            className="overflow-hidden"
           >
-            <div className="glass-strong rounded-3xl p-5 shadow-lg border border-white/50">
+            <div className="card p-5">
               <div className="flex justify-between items-center mb-4 mt-2 px-1">
                 <h2 className="text-sm font-bold text-[#1a2d2a]">Create a Group</h2>
                 <button onClick={() => setIsCreating(false)} className="text-[#6e8581] active-bounce"><X className="h-4 w-4" /></button>
@@ -206,79 +194,49 @@ export default function Groups() {
 
 
       {/* Groups List */}
-      <div className="mb-4">
-        {activeGroups.length === 0 ? (
-          <div className="py-12 text-center glass rounded-3xl mt-4">
-            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 mx-auto border border-slate-200">
-              <Users className="h-6 w-6 text-slate-400" />
-            </div>
-            <h3 className="text-lg font-semibold text-[#1a2d2a]">No active groups</h3>
-            <p className="mt-2 text-sm text-[#6e8581]">Create one to easily split expenses.</p>
-          </div>
-        ) : (
-          <motion.ul 
-            variants={containerVariants}
-            initial="hidden"
-            animate="show"
-            className="space-y-3"
-          >
-            {activeGroups.map((group, index) => {
-              const balance = getGroupBalance(group.id);
-              return (
-                <motion.li variants={itemVariants} key={group.id} className="flex flex-col p-4 rounded-3xl glass card-hover relative group cursor-pointer" onClick={() => setManagingGroupId(group.id)}>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-4">
-                      <div className="flex h-12 w-12 items-center justify-center rounded-[14px] gradient-brand text-white font-bold text-lg shadow-[var(--shadow-glow-brand)] shrink-0">
-                        {group.name.substring(0, 1).toUpperCase()}
-                      </div>
-                      <div>
-                        <p className="text-base font-bold text-[#1a2d2a] mb-0.5">{group.name}</p>
-                        <p className="text-xs text-[#6e8581]">{group.members.length} members • {balance === 0 ? 'Settled up' : 'Active'}</p>
-                      </div>
-                    </div>
-                    <div className="text-right flex items-center gap-3">
-                      <div>
-                        {balance > 0.01 ? (
-                          <span className="font-bold text-[#076c65] text-base">+{currencySymbol}{balance.toFixed(2)}</span>
-                        ) : balance < -0.01 ? (
-                          <span className="font-bold text-[#b53f3f] text-base">-{currencySymbol}{Math.abs(balance).toFixed(2)}</span>
-                        ) : (
-                          <span className="text-xs font-bold text-[#6e8581] uppercase tracking-widest">Even</span>
-                        )}
-                      </div>
-                      {group.createdBy === currentUser.uid && (
-                        <div className="p-2 text-slate-300 group-hover:text-[var(--color-brand)] transition-colors">
-                          <ChevronRight className="h-5 w-5 group-hover:translate-x-1 transition-transform" />
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </motion.li>
-              );
-            })}
-          </motion.ul>
-        )}
-      </div>
-
-      {/* Start New Group Banner */}
-      <motion.div variants={itemVariants} className="rounded-3xl gradient-brand p-6 lg:p-8 text-white relative overflow-hidden mt-6 shadow-[var(--shadow-glow-brand)] card-hover">
-        <h3 className="text-lg lg:text-xl font-bold mb-3 z-10 relative">Start a new group</h3>
-        <p className="text-sm text-emerald-100 mb-6 max-w-[80%] leading-relaxed z-10 relative">
-          Create shared ledgers for trips, housemates, or events instantly.
-        </p>
-        <button 
-          onClick={() => {
-            setIsCreating(!isCreating);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          className="relative z-10 flex justify-center items-center rounded-xl bg-white px-6 py-3 text-[11px] font-bold uppercase tracking-widest text-[var(--color-brand-dark)] transition-all hover:bg-slate-50 active-bounce shadow-lg"
-        >
-          Create Now
-        </button>
-        <div className="absolute right-[-10%] bottom-[-20%] pointer-events-none opacity-20 group-hover:opacity-30 transition-opacity">
-          <FolderPlus className="h-48 w-48 text-white" />
-        </div>
-      </motion.div>
+      {loading ? (
+        <ListSkeleton />
+      ) : activeGroups.length === 0 ? (
+        !isCreating && (
+          <EmptyState
+            icon={Users}
+            title="Create your first group"
+            text="Use a group for anything you share costs on, like a trip or a flat."
+            action={<button type="button" onClick={() => setIsCreating(true)} className="btn-primary">New group</button>}
+          />
+        )
+      ) : (
+        <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          {activeGroups.map(group => {
+            const balance = getGroupBalance(group.id);
+            const isSettled = Math.abs(balance) < 0.01;
+            return (
+              <li key={group.id}>
+                <button
+                  type="button"
+                  onClick={() => setManagingGroupId(group.id)}
+                  className="card flex h-full w-full items-center gap-3 p-4 text-left transition-colors hover:border-[var(--color-brand)]"
+                >
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--color-brand)] text-lg font-bold text-white">
+                    {group.name[0]?.toUpperCase()}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold text-slate-900">{group.name}</span>
+                    <span className="block text-sm text-slate-600">{group.members.length} {group.members.length === 1 ? 'member' : 'members'}</span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="block text-xs text-slate-600">{isSettled ? 'Settled up' : balance > 0 ? 'You are owed' : 'You owe'}</span>
+                    {!isSettled && (
+                      <span className={`block font-semibold ${balance > 0 ? 'text-positive' : 'text-negative'}`}>{formatMoney(balance, userProfile?.currency)}</span>
+                    )}
+                  </span>
+                  <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
       {/* Manage Group Modal */}
       {currentManagingGroup && (

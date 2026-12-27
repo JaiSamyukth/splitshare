@@ -1,15 +1,17 @@
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
-import { motion } from 'motion/react';
-import { getCurrencySymbol } from '../utils/currency';
+import { formatMoney, getCurrencySymbol } from '../utils/currency';
 import {
-  PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
 } from 'recharts';
-import { format } from 'date-fns';
-import { PieChart as PieChartIcon, BarChart3, TrendingUp, Users, Wallet } from 'lucide-react';
+import { format, startOfMonth } from 'date-fns';
+import { BarChart3 } from 'lucide-react';
+import { EmptyState } from '../components/ui';
 
-const COLORS = ['#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#14b8a6', '#84cc16'];
+const BRAND = '#056663';
+const BRAND_LIGHT = '#6fb3ae';
+const axis = { axisLine: false, tickLine: false, tick: { fill: '#475569', fontSize: 12 } };
 
 export default function Analytics() {
   const { expenses, users } = useData();
@@ -29,7 +31,7 @@ export default function Analytics() {
     let totalSpent = 0;
     let expenseCount = 0;
     const categoryMap: Record<string, number> = {};
-    const monthlyMap: Record<string, number> = {};
+    const monthlyMap: Record<number, number> = {};
     const friendSpendingMap: Record<string, { name: string; iPaidForThem: number; theyPaidForMe: number }> = {};
 
     expenses.forEach(exp => {
@@ -46,7 +48,7 @@ export default function Analytics() {
         categoryMap[cat] = (categoryMap[cat] || 0) + mySplit.owed;
 
         const dateObj = exp.date?.toDate ? exp.date.toDate() : new Date(exp.date);
-        const monthKey = format(dateObj, 'MMM yyyy');
+        const monthKey = startOfMonth(dateObj).getTime();
         monthlyMap[monthKey] = (monthlyMap[monthKey] || 0) + mySplit.owed;
       }
 
@@ -74,7 +76,8 @@ export default function Analytics() {
       .sort((a, b) => b.value - a.value);
 
     const monthlyData = Object.entries(monthlyMap)
-      .map(([name, value]) => ({ name, value }));
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([month, value]) => ({ name: format(new Date(Number(month)), 'MMM yyyy'), value }));
 
     const friendSpendingData = Object.values(friendSpendingMap)
       .filter(d => d.iPaidForThem > 0 || d.theyPaidForMe > 0)
@@ -84,162 +87,79 @@ export default function Analytics() {
     return { totalSpent, categoryData, monthlyData, friendSpendingData, expenseCount };
   }, [expenses, currentUser.uid, users]);
 
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    show: { opacity: 1, transition: { staggerChildren: 0.08 } }
-  };
+  const money = (amount: number) => formatMoney(amount, userProfile?.currency);
+  const axisMoney = (value: number) =>
+    currencySymbol + value.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
-  const itemVariants = {
-    hidden: { opacity: 0, y: 16 },
-    show: { opacity: 1, y: 0 }
-  };
+  const ChartTooltip = ({ active, payload, label }: any) => active && payload?.length ? (
+    <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm shadow-lg">
+      <p className="font-semibold text-slate-900">{label}</p>
+      {payload.map((entry: any) => (
+        <p key={entry.dataKey} className="text-slate-600">{entry.name}: {money(entry.value)}</p>
+      ))}
+    </div>
+  ) : null;
 
-  const CustomTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="bg-white p-3 rounded-xl shadow-lg border border-slate-100">
-          <p className="font-semibold text-slate-900 mb-1 text-sm">{label || payload[0].name}</p>
-          {payload.map((entry: any, index: number) => (
-            <p key={index} className="text-xs" style={{ color: entry.color }}>
-              {entry.name}: {currencySymbol}{entry.value.toFixed(2)}
-            </p>
-          ))}
-        </div>
-      );
-    }
-    return null;
-  };
+  if (expenseCount === 0 && friendSpendingData.length === 0) {
+    return <EmptyState icon={BarChart3} title="No spending yet" text="Add an expense to see where your money goes." />;
+  }
 
   return (
-    <motion.div 
-      variants={containerVariants}
-      initial="hidden"
-      animate="show"
-      className="space-y-6 sm:space-y-8 w-full"
-    >
-      {/* Stat Cards */}
-      <div className="grid gap-4 grid-cols-1 sm:grid-cols-3">
-        <motion.div variants={itemVariants} className="rounded-3xl bg-[#044d4b] p-5 sm:p-6 flex items-center gap-4 relative overflow-hidden">
-          <div className="flex h-12 w-12 items-center justify-center rounded-[14px] bg-[#1a5b59] text-[#85dbcd] shrink-0 relative z-10">
-            <TrendingUp className="h-6 w-6" />
-          </div>
-          <div className="relative z-10">
-            <p className="text-[10px] font-bold text-[#85dbcd] uppercase tracking-widest mb-0.5">Total Spent</p>
-            <p className="text-2xl font-bold text-white">{currencySymbol}{totalSpent.toFixed(2)}</p>
-          </div>
-          <TrendingUp className="absolute right-[-10%] bottom-[-20%] h-32 w-32 text-white/[0.03] pointer-events-none" />
-        </motion.div>
-        
-        <motion.div variants={itemVariants} className="rounded-3xl bg-[#f5f7f6] p-5 sm:p-6 border border-slate-100 flex items-center gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-[14px] bg-[#eaeeee] text-[#044d4b] shrink-0">
-            <Wallet className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-[10px] font-bold text-[#6e8581] uppercase tracking-widest mb-0.5">Transactions</p>
-            <p className="text-xl font-bold text-[#1a2d2a]">{expenseCount}</p>
-          </div>
-        </motion.div>
-        
-        <motion.div variants={itemVariants} className="rounded-3xl bg-[#f5f7f6] p-5 sm:p-6 border border-slate-100 flex items-center gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-[14px] bg-[#eaeeee] text-[#044d4b] shrink-0">
-            <PieChartIcon className="h-6 w-6" />
-          </div>
-          <div>
-            <p className="text-[10px] font-bold text-[#6e8581] uppercase tracking-widest mb-0.5">Categories</p>
-            <p className="text-xl font-bold text-[#1a2d2a]">{categoryData.length}</p>
-          </div>
-        </motion.div>
-      </div>
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <section className="card p-5 sm:p-6">
+        <h2 className="text-sm font-medium text-slate-600">Your share of all expenses</h2>
+        <p className="mt-1 font-display text-3xl font-bold text-slate-900">{money(totalSpent)}</p>
+        <p className="mt-1 text-sm text-slate-600">across {expenseCount} {expenseCount === 1 ? 'expense' : 'expenses'}</p>
 
-      <div className="grid gap-4 sm:gap-6 grid-cols-1 lg:grid-cols-2">
-        {/* Category Breakdown */}
-        <motion.div variants={itemVariants} className="rounded-3xl bg-[#f5f7f6] p-5 sm:p-6 border border-slate-100">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#eaeeee]">
-              <PieChartIcon className="h-5 w-5 text-[#044d4b]" />
-            </div>
-            <h2 className="text-base font-bold text-[#1a2d2a]">Spending by Category</h2>
-          </div>
-          {categoryData.length > 0 ? (
-            <div className="h-[280px] sm:h-[300px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={categoryData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={55}
-                    outerRadius={95}
-                    paddingAngle={4}
-                    dataKey="value"
-                    stroke="none"
-                  >
-                    {categoryData.map((_, index) => (
-                      <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip content={<CustomTooltip />} />
-                  <Legend verticalAlign="bottom" height={36} iconType="circle" iconSize={8} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="h-[280px] flex items-center justify-center text-slate-400">No data available</div>
-          )}
-        </motion.div>
+        <h3 className="section-title mb-3 mt-6">By category</h3>
+        <ul className="space-y-3">
+          {categoryData.map(({ name, value }) => (
+            <li key={name}>
+              <div className="mb-1 flex justify-between gap-3 text-sm">
+                <span className="text-slate-700">{name}</span>
+                <span className="font-semibold text-slate-900">{money(value)}</span>
+              </div>
+              <div className="h-2 rounded-full bg-slate-100">
+                <div className="h-2 rounded-full bg-[var(--color-brand)]" style={{ width: `${(value / categoryData[0].value) * 100}%` }} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
 
-        {/* Monthly Spending */}
-        <motion.div variants={itemVariants} className="rounded-3xl bg-[#f5f7f6] p-5 sm:p-6 border border-slate-100">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#eaeeee]">
-              <BarChart3 className="h-5 w-5 text-[#044d4b]" />
-            </div>
-            <h2 className="text-base font-bold text-[#1a2d2a]">Monthly Spending</h2>
-          </div>
-          {monthlyData.length > 0 ? (
-            <div className="h-[280px] sm:h-[300px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={monthlyData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8e9" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6e8581', fontSize: 10 }} dy={10} />
-                  <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6e8581', fontSize: 10 }} tickFormatter={(value) => `${currencySymbol}${value}`} width={40} />
-                  <Tooltip content={<CustomTooltip />} cursor={{ fill: '#eaeeee' }} />
-                  <Bar dataKey="value" name="Spent" fill="#044d4b" radius={[6, 6, 0, 0]} maxBarSize={45} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="h-[280px] flex items-center justify-center text-[#6e8581]">No data available</div>
-          )}
-        </motion.div>
+      <section className="card p-5 sm:p-6">
+        <h2 className="section-title mb-4">By month</h2>
+        <div className="h-72">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={monthlyData} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
+              <CartesianGrid vertical={false} stroke="#e2e8f0" />
+              <XAxis dataKey="name" {...axis} />
+              <YAxis {...axis} tickFormatter={axisMoney} width={52} />
+              <Tooltip content={<ChartTooltip />} cursor={{ fill: '#f1f5f9' }} />
+              <Bar dataKey="value" name="Your share" fill={BRAND} radius={[4, 4, 0, 0]} maxBarSize={45} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </section>
 
-        {/* Who Spent on Whom */}
-        <motion.div variants={itemVariants} className="rounded-3xl bg-[#f5f7f6] p-5 sm:p-6 border border-slate-100 lg:col-span-2">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#eaeeee]">
-              <Users className="h-5 w-5 text-[#044d4b]" />
-            </div>
-            <h2 className="text-base font-bold text-[#1a2d2a]">Who Spent on Whom (Top 5)</h2>
+      {friendSpendingData.length > 0 && (
+        <section className="card p-5 sm:p-6 lg:col-span-2">
+          <h2 className="section-title mb-4">Who paid for whom</h2>
+          <div className="h-72">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={friendSpendingData} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
+                <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                <XAxis dataKey="name" {...axis} tickFormatter={(name: string) => name.split(' ')[0]} />
+                <YAxis {...axis} tickFormatter={axisMoney} width={52} />
+                <Tooltip content={<ChartTooltip />} cursor={{ fill: '#f1f5f9' }} />
+                <Legend verticalAlign="top" height={36} iconType="circle" iconSize={8} formatter={text => <span className="text-sm text-slate-700">{text}</span>} />
+                <Bar dataKey="iPaidForThem" name="You paid for them" fill={BRAND} radius={[4, 4, 0, 0]} maxBarSize={35} />
+                <Bar dataKey="theyPaidForMe" name="They paid for you" fill={BRAND_LIGHT} radius={[4, 4, 0, 0]} maxBarSize={35} />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
-          {friendSpendingData.length > 0 ? (
-            <div className="h-[280px] sm:h-[300px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={friendSpendingData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8e9" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6e8581', fontSize: 10 }} dy={10} />
-                  <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6e8581', fontSize: 10 }} tickFormatter={(value) => `${currencySymbol}${value}`} width={40} />
-                  <Tooltip content={<CustomTooltip />} cursor={{ fill: '#eaeeee' }} />
-                  <Legend verticalAlign="top" height={36} iconType="circle" iconSize={8} wrapperStyle={{ paddingBottom: '20px' }} />
-                  <Bar dataKey="iPaidForThem" name="I paid for them" fill="#044d4b" radius={[4, 4, 0, 0]} maxBarSize={35} />
-                  <Bar dataKey="theyPaidForMe" name="They paid for me" fill="#64938f" radius={[4, 4, 0, 0]} maxBarSize={35} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="h-[280px] flex items-center justify-center text-[#6e8581]">No data available</div>
-          )}
-        </motion.div>
-      </div>
-    </motion.div>
+        </section>
+      )}
+    </div>
   );
 }

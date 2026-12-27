@@ -66,7 +66,7 @@ export function Segmented<T extends string>({ label, options, value, onChange, d
           onClick={() => onChange(option.key)}
           disabled={disabled}
           className={clsx(
-            'min-h-10 flex-1 whitespace-nowrap rounded-lg px-3 text-sm font-medium transition-colors disabled:opacity-60',
+            'min-h-10 flex-1 whitespace-nowrap rounded-lg px-1 text-sm font-medium transition-colors disabled:opacity-60',
             value === option.key ? 'bg-white text-[var(--color-brand)] shadow-sm' : 'text-slate-600 hover:text-slate-900'
           )}
         >
