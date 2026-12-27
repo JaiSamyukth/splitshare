@@ -1,12 +1,16 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, updateDoc, deleteDoc, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from './AuthContext';
 import { Expense, Group, User } from '../types';
+import { normalizeExpense } from '../utils/balances';
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrorHandler';
 
 interface DataContextType {
+  /** Expenses the current user has a part in. */
   expenses: Expense[];
+  /** Every expense in each group. A group is missing until its expenses load, or if they can't be read. */
+  groupLedgers: Record<string, Expense[]>;
   groups: Group[];
   users: Record<string, User>;
   addExpense: (expense: Omit<Expense, 'id' | 'createdAt'>) => Promise<void>;
@@ -25,13 +29,14 @@ const DataContext = createContext<DataContextType | undefined>(undefined);
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
   const { currentUser } = useAuth();
-  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [myExpenses, setMyExpenses] = useState<Expense[]>([]);
+  const [groupLedgers, setGroupLedgers] = useState<Record<string, Expense[]>>({});
   const [groups, setGroups] = useState<Group[]>([]);
   const [users, setUsers] = useState<Record<string, User>>({});
 
   useEffect(() => {
     if (!currentUser) {
-      setExpenses([]);
+      setMyExpenses([]);
       setGroups([]);
       setUsers({});
       return;
@@ -42,9 +47,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     // Listen to expenses
     const qExpenses = query(collection(db, 'expenses'), where('participants', 'array-contains', uid));
     const unsubExpenses = onSnapshot(qExpenses, (snapshot) => {
-      const exps = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Expense));
-      exps.sort((a, b) => b.date?.toMillis() - a.date?.toMillis());
-      setExpenses(exps);
+      const exps = snapshot.docs.map(doc => normalizeExpense({ id: doc.id, ...doc.data() } as Expense));
+      setMyExpenses(exps);
     }, (error) => handleFirestoreError(error, OperationType.LIST, 'expenses'));
 
     // Listen to groups (where user is a member or pending member)
@@ -77,6 +81,45 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     };
   }, [currentUser]);
 
+  // Simplifying debts needs every expense in a group, not only the ones the
+  // current user took part in.
+  const memberGroupIds = currentUser
+    ? groups.filter(g => g.members.includes(currentUser.uid)).map(g => g.id).sort().join(',')
+    : '';
+  useEffect(() => {
+    if (!memberGroupIds) return;
+    const dropLedger = (groupId: string) =>
+      setGroupLedgers(({ [groupId]: _, ...rest }) => rest);
+
+    const unsubscribes = memberGroupIds.split(',').map(groupId =>
+      onSnapshot(
+        query(collection(db, 'expenses'), where('groupId', '==', groupId)),
+        (snapshot) => setGroupLedgers(prev => ({
+          ...prev,
+          [groupId]: snapshot.docs.map(doc => normalizeExpense({ id: doc.id, ...doc.data() } as Expense)),
+        })),
+        (error) => {
+          console.error(`Could not load all expenses for group ${groupId}`, error);
+          dropLedger(groupId);
+        },
+      ),
+    );
+    return () => {
+      unsubscribes.forEach(unsubscribe => unsubscribe());
+      setGroupLedgers({});
+    };
+  }, [currentUser, memberGroupIds]);
+
+  const expenses = useMemo(() => {
+    const byId = new Map<string, Expense>(myExpenses.map(e => [e.id, e]));
+    // Older expenses can leave the payer out of `participants`, so the payer
+    // only finds them through the group.
+    Object.values(groupLedgers).flat().forEach((e: Expense) => {
+      if (currentUser && e.splits[currentUser.uid]) byId.set(e.id, e);
+    });
+    return [...byId.values()].sort((a, b) => b.date?.toMillis() - a.date?.toMillis());
+  }, [myExpenses, groupLedgers, currentUser]);
+
   // Fetch users involved in friendships, groups, expenses
   useEffect(() => {
     if (!currentUser) return;
@@ -89,7 +132,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         g.members.forEach(u => userIds.add(u));
         g.pendingMembers?.forEach(u => userIds.add(u));
       });
-      expenses.forEach(e => e.participants.forEach(u => userIds.add(u)));
+      [...expenses, ...Object.values(groupLedgers).flat()].forEach(e => Object.keys(e.splits).forEach(u => userIds.add(u)));
 
       const newUsers = { ...users };
       let updated = false;
@@ -117,7 +160,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     };
 
     fetchUsers();
-  }, [groups, expenses, currentUser]);
+  }, [groups, expenses, groupLedgers, currentUser]);
 
   const addExpense = async (expense: Omit<Expense, 'id' | 'createdAt'>) => {
     try {
@@ -262,7 +305,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <DataContext.Provider value={{ 
-      expenses, groups, users, 
+      expenses, groupLedgers, groups, users, 
       addExpense, editExpense, deleteExpense, getUserByEmail,
       createGroup, acceptGroupInvite, rejectGroupInvite,
       removeGroupMember, inviteToGroup, deleteGroup

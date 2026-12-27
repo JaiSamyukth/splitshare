@@ -6,6 +6,7 @@ import { X, Receipt, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { getCurrencySymbol } from '../utils/currency';
 
+import { buildSplits, formatCents, fromCents, isEqualSplit, sharers, splitByWeights, splitPercentages, toCents } from '../utils/balances';
 import { Expense } from '../types';
 
 export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }: { onClose: () => void, initialExpense?: Expense, isReadOnly?: boolean }) {
@@ -19,17 +20,23 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
   const [selectedGroup, setSelectedGroup] = useState<string>(initialExpense?.groupId || activeGroups[0]?.id || '');
   const [category, setCategory] = useState<string>(initialExpense?.category || 'General');
   const [amount, setAmount] = useState(initialExpense?.amount?.toString() || '');
-  const [splitType, setSplitType] = useState<'equal' | 'exact' | 'percentage' | 'shares'>('equal');
+  const [splitType, setSplitType] = useState<'equal' | 'exact' | 'percentage' | 'shares'>(
+    initialExpense && !isEqualSplit(initialExpense) ? 'exact' : 'equal'
+  );
   const [payerId, setPayerId] = useState<string>(initialExpense?.payerId || currentUser.uid);
   const [description, setDescription] = useState(initialExpense?.description || '');
   const [paymentMethod, setPaymentMethod] = useState<string>(initialExpense?.paymentMethod || 'Cash');
   const [notes, setNotes] = useState(initialExpense?.notes || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>(
-    initialExpense?.participants || (groups.find(g => g.id === (initialExpense?.groupId || activeGroups[0]?.id))?.members || [])
+    initialExpense ? sharers(initialExpense) : (groups.find(g => g.id === (initialExpense?.groupId || activeGroups[0]?.id))?.members || [])
   );
   
-  const [exactAmounts, setExactAmounts] = useState<Record<string, string>>({});
+  const [exactAmounts, setExactAmounts] = useState<Record<string, string>>(() =>
+    initialExpense
+      ? Object.fromEntries(sharers(initialExpense).map(id => [id, initialExpense.splits[id].owed.toFixed(2)]))
+      : {}
+  );
   const [percentages, setPercentages] = useState<Record<string, string>>({});
   const [shares, setShares] = useState<Record<string, string>>({});
 
@@ -39,6 +46,29 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
       setAmount(val);
     }
   };
+
+  const currencySymbol = getCurrencySymbol(userProfile?.currency);
+
+  // People who have left the group stay listed on expenses they were part of.
+  const currentGroupMembers = Array.from(new Set([
+    ...(groups.find(g => g.id === selectedGroup)?.members || []),
+    ...(initialExpense && initialExpense.groupId === selectedGroup ? [...sharers(initialExpense), initialExpense.payerId] : []),
+  ]));
+
+  // The preview and the saved expense both use these numbers.
+  const totalCents = toCents(parseFloat(amount) || 0);
+  const weights: Record<string, number> = Object.fromEntries(selectedParticipants.map(p => [
+    p,
+    splitType === 'percentage' ? parseFloat(percentages[p]) || 0
+      : splitType === 'shares' ? parseFloat(shares[p] || '1') || 0
+      : 1,
+  ]));
+  const owedCents: Record<string, number> = splitType === 'exact'
+    ? Object.fromEntries(selectedParticipants.map(p => [p, toCents(parseFloat(exactAmounts[p]) || 0)]))
+    : splitType === 'percentage'
+      ? splitPercentages(totalCents, weights)
+      : splitByWeights(totalCents, weights);
+  const assignedCents = Object.values(owedCents).reduce((total, cents) => total + cents, 0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,70 +85,35 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
       alert("Please select at least one participant.");
       return;
     }
-    const participants = selectedParticipants;
 
-    const splits: Record<string, { paid: number; owed: number }> = {};
-    
-    if (splitType === 'equal') {
-      const splitAmount = totalAmount / participants.length;
-      participants.forEach(p => {
-        splits[p] = {
-          paid: p === payerId ? totalAmount : 0,
-          owed: splitAmount
-        };
-      });
-    } else if (splitType === 'exact') {
-      let totalExact = 0;
-      participants.forEach(p => {
-        const amt = parseFloat(exactAmounts[p] || '0');
-        totalExact += amt;
-        splits[p] = {
-          paid: p === payerId ? totalAmount : 0,
-          owed: amt
-        };
-      });
-      if (Math.abs(totalExact - totalAmount) > 0.01) {
-        alert(`Exact amounts must sum up to the total amount. Currently: ${totalExact}`);
-        return;
-      }
-    } else if (splitType === 'percentage') {
-      let totalPercent = 0;
-      participants.forEach(p => {
-        const pct = parseFloat(percentages[p] || '0');
-        totalPercent += pct;
-        splits[p] = {
-          paid: p === payerId ? totalAmount : 0,
-          owed: (totalAmount * pct) / 100
-        };
-      });
-      if (Math.abs(totalPercent - 100) > 0.01) {
-        alert(`Percentages must sum up to 100%. Currently: ${totalPercent}%`);
-        return;
-      }
-    } else if (splitType === 'shares') {
-      let totalShares = 0;
-      participants.forEach(p => {
-        totalShares += parseFloat(shares[p] || '1');
-      });
-      if (totalShares <= 0) {
-        alert('Total shares must be greater than 0.');
-        return;
-      }
-      participants.forEach(p => {
-        const share = parseFloat(shares[p] || '1');
-        splits[p] = {
-          paid: p === payerId ? totalAmount : 0,
-          owed: (totalAmount * share) / totalShares
-        };
-      });
+    if (splitType === 'exact' && assignedCents !== totalCents) {
+      alert(`Exact amounts must add up to ${currencySymbol}${formatCents(totalCents)}. Currently: ${currencySymbol}${formatCents(assignedCents)}`);
+      return;
     }
+    if (splitType === 'percentage') {
+      const totalPercent = selectedParticipants.reduce((total, p) => total + (weights[p] || 0), 0);
+      // Allow for thirds, such as 33.33 three times.
+      if (Math.abs(totalPercent - 100) > 0.05) {
+        alert(`Percentages must add up to 100%. Currently: ${Number(totalPercent.toFixed(2))}%`);
+        return;
+      }
+    }
+    if (splitType === 'shares' && assignedCents !== totalCents) {
+      alert('Total shares must be greater than 0.');
+      return;
+    }
+
+    // Whoever recorded the expense stays on it, even with no share of the cost.
+    const creatorId = initialExpense?.creatorId || currentUser.uid;
+    const splits = buildSplits(totalCents, { [creatorId]: 0, ...owedCents }, payerId);
+    const participants = Object.keys(splits);
 
     setIsSubmitting(true);
     try {
       const expenseData = {
         description: description || 'Group Expense',
-        amount: totalAmount,
-        payerId: payerId || currentUser.uid,
+        amount: fromCents(totalCents),
+        payerId,
         groupId: selectedGroup,
         participants,
         splits,
@@ -145,30 +140,6 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
       setIsSubmitting(false);
     }
   };
-
-  const currentGroupMembers = groups.find(g => g.id === selectedGroup)?.members || [];
-  const selectedGroupMembers = selectedParticipants;
-
-  const totalAmountForDisplay = parseFloat(amount) || 0;
-  const currentSplits: Record<string, number> = {};
-  
-  if (splitType === 'equal') {
-    const splitAmount = totalAmountForDisplay / (selectedGroupMembers.length || 1);
-    selectedGroupMembers.forEach(p => currentSplits[p] = splitAmount);
-  } else if (splitType === 'exact') {
-    selectedGroupMembers.forEach(p => currentSplits[p] = parseFloat(exactAmounts[p] || '0') || 0);
-  } else if (splitType === 'percentage') {
-    selectedGroupMembers.forEach(p => currentSplits[p] = (totalAmountForDisplay * (parseFloat(percentages[p] || '0') || 0)) / 100);
-  } else if (splitType === 'shares') {
-    let totalShares = 0;
-    selectedGroupMembers.forEach(p => totalShares += parseFloat(shares[p] || '1') || 0);
-    selectedGroupMembers.forEach(p => {
-      const share = parseFloat(shares[p] || '1') || 0;
-      currentSplits[p] = totalShares > 0 ? (totalAmountForDisplay * share) / totalShares : 0;
-    });
-  }
-
-  const currencySymbol = getCurrencySymbol(userProfile?.currency);
 
   const splitOptions = [
     { key: 'equal' as const, label: 'Equally' },
@@ -342,7 +313,7 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
                 <p className="text-[10px] sm:text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
                   {splitType === 'equal' ? 'Split equally' : splitType === 'exact' ? 'Enter exact amounts' : splitType === 'percentage' ? 'Enter percentages' : 'Enter shares (default 1)'}
                 </p>
-                {selectedGroupMembers.map(p => (
+                {selectedParticipants.map(p => (
                   <div key={p} className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2 min-w-0">
                       <div className="h-6 w-6 rounded-full bg-slate-200 flex items-center justify-center text-[10px] font-bold text-slate-500 overflow-hidden shrink-0">
@@ -356,10 +327,10 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="text-xs font-semibold text-emerald-600 w-16 text-right">
-                        {currencySymbol}{currentSplits[p]?.toFixed(2)}
+                        {currencySymbol}{formatCents(owedCents[p] || 0)}
                       </span>
                       {splitType !== 'equal' && (
-                        <div className="relative w-20 sm:w-24">
+                        <div className="relative w-28">
                           {splitType === 'exact' && <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs">{currencySymbol}</span>}
                           <input
                             type="number"
@@ -384,6 +355,11 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
                     </div>
                   </div>
                 ))}
+                {splitType === 'exact' && assignedCents !== totalCents && (
+                  <p className="text-xs font-semibold text-rose-600 text-right pt-1">
+                    {currencySymbol}{formatCents(totalCents - assignedCents)} {assignedCents < totalCents ? 'left to assign' : 'too much'}
+                  </p>
+                )}
               </div>
 
               {/* Paid by */}

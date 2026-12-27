@@ -3,6 +3,8 @@ import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import { FolderPlus, Users, Check, X, Settings, UserPlus, UserMinus, AlertTriangle, Loader2, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import GroupBalances from '../components/GroupBalances';
+import { fromCents, netBalances } from '../utils/balances';
 import { getCurrencySymbol } from '../utils/currency';
 
 export default function Groups() {
@@ -57,16 +59,8 @@ export default function Groups() {
     show: { opacity: 1, y: 0 }
   };
 
-  const getGroupBalance = (groupId: string) => {
-    let net = 0;
-    expenses.filter(e => e.groupId === groupId).forEach(exp => {
-      const mySplit = exp.splits[currentUser.uid];
-      if (mySplit) {
-        net += (mySplit.paid - mySplit.owed);
-      }
-    });
-    return net;
-  };
+  const getGroupBalance = (groupId: string) =>
+    fromCents(netBalances(expenses.filter(e => e.groupId === groupId))[currentUser.uid] || 0);
 
   const pendingGroups = groups.filter(g => g.pendingMembers?.includes(currentUser.uid));
   const activeGroups = groups.filter(g => g.members.includes(currentUser.uid));
@@ -238,9 +232,9 @@ export default function Groups() {
                     </div>
                     <div className="text-right flex items-center gap-3">
                       <div>
-                        {balance > 0.01 ? (
+                        {balance > 0 ? (
                           <span className="font-bold text-[#076c65] text-base">+{currencySymbol}{balance.toFixed(2)}</span>
-                        ) : balance < -0.01 ? (
+                        ) : balance < 0 ? (
                           <span className="font-bold text-[#b53f3f] text-base">-{currencySymbol}{Math.abs(balance).toFixed(2)}</span>
                         ) : (
                           <span className="text-xs font-bold text-[#6e8581] uppercase tracking-widest">Even</span>
@@ -296,6 +290,8 @@ export default function Groups() {
             </div>
 
             <div className="overflow-y-auto pr-2 space-y-6">
+              <GroupBalances groupId={currentManagingGroup.id} />
+
               {/* Invite via Email */}
               <div>
                 <h4 className="text-sm font-semibold text-slate-900 mb-3">Invite via Email</h4>
