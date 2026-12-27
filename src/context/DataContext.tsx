@@ -6,6 +6,8 @@ import { Expense, Group, User } from '../types';
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrorHandler';
 
 interface DataContextType {
+  /** True until the first expenses and groups arrive, so empty lists aren't mistaken for no data. */
+  loading: boolean;
   expenses: Expense[];
   groups: Group[];
   users: Record<string, User>;
@@ -29,7 +31,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [groups, setGroups] = useState<Group[]>([]);
   const [users, setUsers] = useState<Record<string, User>>({});
 
+  const [expensesLoaded, setExpensesLoaded] = useState(false);
+  const [groupsLoaded, setGroupsLoaded] = useState(false);
+
   useEffect(() => {
+    setExpensesLoaded(false);
+    setGroupsLoaded(false);
     if (!currentUser) {
       setExpenses([]);
       setGroups([]);
@@ -45,7 +52,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       const exps = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Expense));
       exps.sort((a, b) => b.date?.toMillis() - a.date?.toMillis());
       setExpenses(exps);
-    }, (error) => handleFirestoreError(error, OperationType.LIST, 'expenses'));
+      setExpensesLoaded(true);
+    }, (error) => {
+      setExpensesLoaded(true);
+      handleFirestoreError(error, OperationType.LIST, 'expenses');
+    });
 
     // Listen to groups (where user is a member or pending member)
     const qGroups = query(collection(db, 'groups'), where('members', 'array-contains', uid));
@@ -59,7 +70,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         const merged = [...newGroups, ...pending.filter(p => !newGroups.find(n => n.id === p.id))];
         return merged;
       });
-    }, (error) => handleFirestoreError(error, OperationType.LIST, 'groups'));
+      setGroupsLoaded(true);
+    }, (error) => {
+      setGroupsLoaded(true);
+      handleFirestoreError(error, OperationType.LIST, 'groups');
+    });
 
     const unsubPendingGroups = onSnapshot(qPendingGroups, (snapshot) => {
       setGroups(prev => {
@@ -262,6 +277,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <DataContext.Provider value={{ 
+      loading: !expensesLoaded || !groupsLoaded,
       expenses, groups, users, 
       addExpense, editExpense, deleteExpense, getUserByEmail,
       createGroup, acceptGroupInvite, rejectGroupInvite,

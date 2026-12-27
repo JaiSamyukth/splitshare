@@ -1,171 +1,125 @@
-import { Outlet, NavLink, useLocation } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
-import { Home, Clock, Users, Folder, LogOut, Plus, Sparkles, Settings, BarChart2 } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Link, Outlet, NavLink, useLocation } from 'react-router-dom';
+import { Home, Clock, Users, Plus, Settings } from 'lucide-react';
 import clsx from 'clsx';
-import { useState } from 'react';
+import { motion } from 'motion/react';
+import { useAuth } from '../context/AuthContext';
 import AddExpenseModal from './AddExpenseModal';
-import { motion, AnimatePresence } from 'motion/react';
+import { Avatar } from './ui';
+
+// The phone tab bar fits four of these around the Add button.
+// Settings is also reachable from the avatar in the phone header, so it is the one to drop.
+const navLinks = [
+  { to: '/dashboard', icon: Home, label: 'Home', onPhone: true },
+  { to: '/groups', icon: Users, label: 'Groups', onPhone: true },
+  { to: '/recent', icon: Clock, label: 'Activity', onPhone: true },
+  { to: '/settings', icon: Settings, label: 'Settings', onPhone: true },
+];
+
+const phoneLinks = navLinks.filter(link => link.onPhone);
 
 export default function Layout() {
-  const { userProfile, logout } = useAuth();
+  const { userProfile } = useAuth();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const location = useLocation();
+  const { pathname } = useLocation();
+  const scroller = useRef<HTMLDivElement>(null);
 
-  const navLinks = [
-    { to: '/dashboard', icon: Home, label: 'Dashboard' },
-    { to: '/recent', icon: Clock, label: 'Activity' },
-    { to: '/groups', icon: Folder, label: 'Groups' },
-    { to: '/settings', icon: Settings, label: 'Settings' },
-  ];
+  // Pages share one scroll container, so a new page would otherwise open part-way down.
+  useLayoutEffect(() => {
+    scroller.current?.scrollTo(0, 0);
+  }, [pathname]);
 
-  const mobileNavLinks = navLinks.filter(link => link.to !== '/settings');
+  const isActive = (to: string) =>
+    pathname === to || pathname.startsWith(`${to}/`) || (to === '/recent' && pathname === '/analytics');
+
+  const phoneTab = (link: typeof navLinks[number]) => (
+    <NavLink
+      key={link.to}
+      to={link.to}
+      className={clsx(
+        'flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-xs font-medium',
+        isActive(link.to) ? 'text-[var(--color-brand)]' : 'text-slate-500'
+      )}
+    >
+      <link.icon className="h-5 w-5" strokeWidth={isActive(link.to) ? 2.5 : 2} />
+      {link.label}
+    </NavLink>
+  );
 
   return (
-    <div className="fixed inset-0 flex bg-gradient-to-b from-slate-50 to-slate-100/80 font-sans">
+    <div className="fixed inset-0 flex flex-col bg-[var(--color-surface)] md:flex-row">
       {/* ─── Desktop Sidebar ─── */}
-      <aside className="w-72 flex-col border-r border-slate-200/40 hidden md:flex bg-white/60 backdrop-blur-xl">
-        {/* Logo */}
-        <div className="flex h-20 items-center px-7">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#044d4b] shadow-sm overflow-hidden p-1">
-              <img src="/screen1.png" alt="Logo" className="h-full w-full object-contain" />
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Split<span className="text-[#044d4b]">Share</span></h1>
-          </div>
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white md:flex">
+        <Link to="/dashboard" className="flex h-20 items-center gap-3 px-6">
+          <img src="/screen1.png" alt="" className="h-10 w-10 rounded-xl bg-[var(--color-brand-dark)] object-contain p-1" />
+          <span className="font-display text-xl font-bold tracking-tight text-slate-900">SplitShare</span>
+        </Link>
+
+        <div className="px-4 pb-4">
+          <button type="button" onClick={() => setIsAddModalOpen(true)} className="btn-primary w-full">
+            <Plus className="h-4 w-4" />
+            Add expense
+          </button>
         </div>
 
-        {/* Nav */}
-        <nav className="flex-1 space-y-1 px-4 py-6">
-          <div className="mb-5 px-4 text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400">Menu</div>
-          {navLinks.map((link) => (
+        <nav aria-label="Main" className="flex-1 space-y-1 px-4">
+          {navLinks.map(link => (
             <NavLink
               key={link.to}
               to={link.to}
-              end={link.to === '/dashboard'}
-              className={({ isActive }) => clsx(
-                'group flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition-all duration-200 relative',
-                isActive
-                  ? 'bg-[#044d4b] text-white shadow-sm'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+              className={clsx(
+                'flex min-h-11 items-center gap-3 rounded-xl px-4 text-sm font-medium transition-colors',
+                isActive(link.to)
+                  ? 'bg-[var(--color-brand-subtle)] text-[var(--color-brand-dark)]'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               )}
             >
-              {({ isActive }) => (
-                <>
-                  <link.icon className={clsx("h-[18px] w-[18px] transition-colors", isActive ? "text-white" : "group-hover:text-slate-800")} />
-                  {link.label}
-                </>
-              )}
+              <link.icon className="h-[18px] w-[18px]" />
+              {link.label}
             </NavLink>
           ))}
         </nav>
 
-        {/* User card */}
-        <div className="p-4">
-          <div className="rounded-2xl border border-slate-100 bg-gradient-to-br from-white to-slate-50/80 p-4 shadow-sm">
-            <div className="flex items-center gap-3 mb-4">
-              {userProfile?.photoURL ? (
-                <img src={userProfile.photoURL} alt="" className="h-10 w-10 rounded-full bg-slate-100 object-cover ring-2 ring-emerald-500/20 ring-offset-2 ring-offset-white" referrerPolicy="no-referrer" />
-              ) : (
-                <div className="h-10 w-10 rounded-full bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center text-white font-bold ring-2 ring-emerald-500/20 ring-offset-2 ring-offset-white">
-                  {userProfile?.displayName?.[0]?.toUpperCase()}
-                </div>
-              )}
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-slate-900 truncate">{userProfile?.displayName}</p>
-                <p className="text-xs text-slate-400 truncate">{userProfile?.email}</p>
-              </div>
-            </div>
-            <button
-              onClick={logout}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-50 px-3 py-2.5 text-sm font-medium text-slate-500 transition-all hover:bg-slate-100 hover:text-slate-700 active:scale-[0.97]"
-            >
-              <LogOut className="h-4 w-4" />
-              Sign out
-            </button>
-          </div>
-        </div>
+        <Link to="/settings" className="m-4 flex items-center gap-3 rounded-xl p-2 hover:bg-slate-100">
+          <Avatar name={userProfile?.displayName} photoURL={userProfile?.photoURL} />
+          <span className="min-w-0 truncate text-sm font-semibold text-slate-900">{userProfile?.displayName}</span>
+        </Link>
       </aside>
 
-      {/* ─── Main Content ─── */}
-      <main className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
-        {/* Header */}
-        <header 
-          className="sticky top-0 z-20 bg-white/80 backdrop-blur-xl border-b border-slate-200/40 flex items-center justify-between px-4 sm:px-10 pb-3"
-          style={{ paddingTop: 'max(env(safe-area-inset-top), 1rem)', minHeight: 'calc(4rem + env(safe-area-inset-top, 0px))' }}
-        >
-          <div className="md:hidden flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--color-brand)] shadow-sm border border-[var(--color-brand)] overflow-hidden p-[2px]">
-              <img src="/screen1.png" alt="Logo" className="h-full w-full object-contain" />
-            </div>
-            <h1 className="text-xl font-bold text-[var(--color-brand)]">SplitShare</h1>
-          </div>
-          <div className="hidden md:block flex-1" />
-          <div className="flex items-center gap-2 sm:gap-3">
-            <NavLink
-              to="/settings"
-              className={({ isActive }) => clsx(
-                'md:hidden flex h-10 w-10 items-center justify-center rounded-full transition-all',
-                isActive ? 'bg-[#044d4b] text-white' : 'bg-slate-100/80 text-slate-500 hover:bg-slate-200/80'
-              )}
-            >
-              <Settings className="h-5 w-5" />
-            </NavLink>
-            <button
-              onClick={() => setIsAddModalOpen(true)}
-              className="group flex items-center gap-2 rounded-xl bg-[#044d4b] px-4 py-2.5 sm:px-5 sm:py-2.5 text-sm font-semibold text-white transition-all hover:shadow-lg active:scale-[0.96]"
-            >
-              <Plus className="h-4 w-4 transition-transform group-hover:rotate-90 duration-300" />
-              <span className="hidden sm:inline">Add Expense</span>
-              <span className="sm:hidden">Add</span>
-            </button>
-          </div>
-        </header>
+      {/* ─── Phone Header ─── */}
+      <header className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 pb-2 pt-[calc(env(safe-area-inset-top)+0.5rem)] md:hidden">
+        <Link to="/dashboard" className="flex min-h-11 items-center gap-2.5">
+          <img src="/screen1.png" alt="" className="h-8 w-8 rounded-lg bg-[var(--color-brand-dark)] object-contain p-0.5" />
+          <span className="font-display text-lg font-bold text-slate-900">SplitShare</span>
+        </Link>
+        <Link to="/settings" aria-label="Your account and settings" className="flex h-11 w-11 items-center justify-center">
+          <Avatar name={userProfile?.displayName} photoURL={userProfile?.photoURL} size="sm" />
+        </Link>
+      </header>
 
-        {/* Page content */}
-        <div className="flex-1 overflow-y-auto p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:p-10 sm:pb-10">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.25, ease: [0.4, 0, 0.2, 1] }}
-              className="mx-auto max-w-5xl"
-            >
-              <Outlet />
-            </motion.div>
-          </AnimatePresence>
-        </div>
+      {/* ─── Page ─── */}
+      <main ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:p-8">
+        <motion.div
+          key={pathname}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.15 }}
+          className="mx-auto max-w-5xl"
+        >
+          <Outlet />
+        </motion.div>
       </main>
 
-      {/* ─── Mobile Bottom Nav ─── */}
-      <nav className="md:hidden fixed bottom-0 w-full bg-white backdrop-blur-xl border-t border-slate-100 flex justify-around pb-[calc(1rem+var(--safe-area-inset-bottom))] pt-2 z-30">
-        {mobileNavLinks.map((link) => (
-          <NavLink
-            key={link.to}
-            to={link.to}
-            end={link.to === '/dashboard'}
-            className={({ isActive }) => clsx(
-              'relative flex flex-col items-center py-2 px-4 rounded-3xl text-[10px] font-semibold uppercase tracking-wider transition-colors min-w-[64px]',
-              isActive ? 'bg-[#044d4b] text-white shadow-sm' : 'text-slate-400 bg-transparent'
-            )}
-          >
-            {({ isActive }) => (
-              <>
-                <link.icon className={clsx(
-                  "h-5 w-5 mb-1 transition-all duration-200",
-                  isActive ? "text-white" : ""
-                )} />
-                <span>{link.label}</span>
-              </>
-            )}
-          </NavLink>
-        ))}
+      {/* ─── Phone Tab Bar ─── */}
+      <nav aria-label="Main" className="flex shrink-0 items-center border-t border-slate-200 bg-white px-2 pb-[env(safe-area-inset-bottom)] md:hidden">
+        {phoneLinks.slice(0, 2).map(phoneTab)}
+        <button type="button" onClick={() => setIsAddModalOpen(true)} aria-label="Add expense" className="mx-2 flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--color-brand)] text-white active:scale-95">
+          <Plus className="h-6 w-6" />
+        </button>
+        {phoneLinks.slice(2).map(phoneTab)}
       </nav>
 
-      {isAddModalOpen && (
-        <AddExpenseModal onClose={() => setIsAddModalOpen(false)} />
-      )}
+      {isAddModalOpen && <AddExpenseModal onClose={() => setIsAddModalOpen(false)} />}
     </div>
   );
 }

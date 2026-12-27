@@ -8,7 +8,6 @@ import Login from './pages/Login';
 import Groups from './pages/Groups';
 import RecentActivity from './pages/RecentActivity';
 import Settings from './pages/Settings';
-import Analytics from './pages/Analytics';
 import Privacy from './pages/Privacy';
 import TermsAndCondition from './pages/TermsAndCondition';
 import { StatusBar, Style } from '@capacitor/status-bar';
@@ -48,9 +47,10 @@ export default function App() {
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/recent" element={<RecentActivity />} />
               <Route path="/groups" element={<Groups />} />
-              <Route path="/analytics" element={<Analytics />} />
+              <Route path="/analytics" element={<RecentActivity />} />
               <Route path="/settings" element={<Settings />} />
             </Route>
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </Router>
       </DataProvider>
