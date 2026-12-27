@@ -48,10 +48,18 @@ export function EmptyState({ icon: IconComponent, title, text, action }: { icon:
   );
 }
 
+export function UnreadDot({ className }: { className?: string }) {
+  return (
+    <span className={clsx('inline-block h-2 w-2 shrink-0 rounded-full bg-rose-500 align-middle', className)}>
+      <span className="sr-only">Unread messages</span>
+    </span>
+  );
+}
+
 /** A row of mutually exclusive choices: page tabs, filters, split types. */
 export function Segmented<T extends string>({ label, options, value, onChange, disabled }: {
   label: string;
-  options: { key: T; label: string }[];
+  options: { key: T; label: string; unread?: boolean }[];
   value: T;
   onChange: (key: T) => void;
   disabled?: boolean;
@@ -71,6 +79,7 @@ export function Segmented<T extends string>({ label, options, value, onChange, d
           )}
         >
           {option.label}
+          {option.unread && <UnreadDot className="ml-1.5" />}
         </button>
       ))}
     </div>

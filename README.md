@@ -13,7 +13,7 @@ A modern expense splitting and group expense management application built with R
 - 💰 **Expenses** - Add, split, and track shared expenses
 - 🤝 **Settle Up** - Track and settle debts between friends
 - 📈 **Analytics** - Visualize spending patterns
-- 👤 **Friends** - Manage your friends list
+- 👤 **Usernames** - Find and add people by username; emails are only for signing in
 
 ## Tech Stack
 
@@ -59,6 +59,26 @@ A modern expense splitting and group expense management application built with R
    ```bash
    npm run dev
    ```
+
+### Running without touching live data
+
+This uses the Firebase emulators, which need Java. Sign in with any made-up Google account.
+
+```bash
+npm run emulators    # in one terminal
+npm run dev:local    # in another
+```
+
+`npm run test:rules` checks `firestore.rules` against the emulator.
+
+### Deploying the Firestore rules
+
+Hosting the app doesn't update the database rules. When `firestore.rules` changes, deploy it **before** the app:
+
+```bash
+npx firebase-tools@14 login
+npx firebase-tools@14 deploy --only firestore:rules
+```
 
 ### Building for Android
 

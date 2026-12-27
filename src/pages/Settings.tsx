@@ -4,11 +4,14 @@ import { useAuth } from '../context/AuthContext';
 import { LogOut } from 'lucide-react';
 import { useFeedback } from '../components/Feedback';
 import { Avatar, PageHeader } from '../components/ui';
+import UsernameField from '../components/UsernameField';
 import { currencies } from '../utils/currency';
+import { getUsernameProblem, UsernameTakenError } from '../utils/username';
 
 export default function Settings() {
-  const { userProfile, updateUserProfile, logout } = useAuth();
+  const { currentUser, userProfile, updateUserProfile, claimUsername, logout } = useAuth();
   const [displayName, setDisplayName] = useState(userProfile?.displayName || '');
+  const [username, setUsername] = useState(userProfile?.username || '');
   const [upiId, setUpiId] = useState(userProfile?.upiId || '');
   const [currency, setCurrency] = useState(userProfile?.currency || 'USD');
   const [isSaving, setIsSaving] = useState(false);
@@ -16,8 +19,10 @@ export default function Settings() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (getUsernameProblem(username)) return;
     setIsSaving(true);
     try {
+      if (username !== userProfile?.username) await claimUsername(username);
       await updateUserProfile({
         displayName,
         upiId,
@@ -26,7 +31,7 @@ export default function Settings() {
       toast('Settings saved');
     } catch (error) {
       console.error('Failed to save settings', error);
-      toast('Settings were not saved. Try again.', 'error');
+      toast(error instanceof UsernameTakenError ? error.message : 'Settings were not saved. Try again.', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -41,13 +46,24 @@ export default function Settings() {
           <Avatar name={userProfile?.displayName} photoURL={userProfile?.photoURL} size="lg" />
           <div className="min-w-0">
             <h2 className="truncate text-lg font-bold text-slate-900">{userProfile?.displayName}</h2>
-            <p className="truncate text-sm text-slate-600">{userProfile?.email}</p>
+            <p className="truncate text-sm text-slate-600">@{userProfile?.username}</p>
           </div>
         </div>
 
         <div>
           <label htmlFor="settings-name" className="field-label">Display name</label>
           <input id="settings-name" type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="field" required />
+        </div>
+
+        <div>
+          <label htmlFor="settings-username" className="field-label">Username</label>
+          <UsernameField id="settings-username" value={username} onChange={setUsername} />
+        </div>
+
+        <div>
+          <span className="field-label">Email</span>
+          <p className="break-words text-slate-900">{currentUser?.email}</p>
+          <p className="mt-1 text-sm text-slate-600">Only used to sign in. Other people can't see it.</p>
         </div>
 
         <div>

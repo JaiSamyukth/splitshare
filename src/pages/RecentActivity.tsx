@@ -4,7 +4,7 @@ import { format, isToday, isYesterday } from 'date-fns';
 import { Receipt, Search } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
-import ExpenseModal from '../components/ExpenseModal';
+import ExpenseDetails from '../components/ExpenseDetails';
 import ExpenseRow from '../components/ExpenseRow';
 import { EmptyState, ListSkeleton, PageHeader, Segmented } from '../components/ui';
 import { Expense } from '../types';
@@ -117,7 +117,7 @@ export default function RecentActivity() {
         </>
       )}
 
-      {viewingExpense && <ExpenseModal expense={viewingExpense} onClose={() => setViewingExpense(null)} />}
+      {viewingExpense && <ExpenseDetails expense={viewingExpense} onClose={() => setViewingExpense(null)} />}
     </div>
   );
 }

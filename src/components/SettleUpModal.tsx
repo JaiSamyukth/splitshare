@@ -3,12 +3,14 @@ import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import { ArrowRight, Loader2, Users } from 'lucide-react';
 import clsx from 'clsx';
+import { useBalances } from '../hooks/useBalances';
+import { buildSplits, fromCents, toCents } from '../utils/balances';
 import { formatMoney, getCurrencySymbol } from '../utils/currency';
 import { Expense } from '../types';
 import { useFeedback } from './Feedback';
-import { Avatar, EmptyState, Modal } from './ui';
+import { Avatar, EmptyState, Modal, Segmented } from './ui';
 
-export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, initialExpense, isReadOnly }: { onClose: () => void, prefillUserId?: string, prefillAmount?: number, initialExpense?: Expense, isReadOnly?: boolean }) {
+export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, prefillGroupId, prefillReceived, initialExpense, isReadOnly }: { onClose: () => void, prefillUserId?: string, prefillAmount?: number, prefillGroupId?: string | null, prefillReceived?: boolean, initialExpense?: Expense, isReadOnly?: boolean }) {
   const { addExpense, editExpense, deleteExpense, groups, users } = useData();
   const { currentUser, userProfile } = useAuth();
   const { toast, confirm } = useFeedback();
@@ -17,6 +19,14 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
   const [selectedFriend, setSelectedFriend] = useState<string>(
     initialExpense ? initialExpense.participants.find(p => p !== currentUser?.uid) || '' : (prefillUserId || '')
   );
+  // Which way the money went: paid by the current user, or received by them.
+  const [received, setReceived] = useState(
+    initialExpense ? initialExpense.payerId !== currentUser?.uid : !!prefillReceived
+  );
+  const [pickedGroup, setPickedGroup] = useState<string | null | undefined>(
+    initialExpense ? initialExpense.groupId || null : prefillGroupId
+  );
+  const balances = useBalances();
   const [paymentMethod, setPaymentMethod] = useState<string>(initialExpense?.paymentMethod || 'Cash');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -25,27 +35,41 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
 
   const friendsIds = Array.from(new Set(groups.flatMap(g => g.members))).filter(id => id !== currentUser.uid);
 
+  // A payment only lowers a group's balance if it is saved with that group.
+  const owedByMe = (groupId: string | null) => {
+    const cents = balances.find(b => b.userId === selectedFriend && b.groupId === groupId)?.cents || 0;
+    return received ? cents : -cents;
+  };
+  const sharedGroups = groups.filter(g => g.members.includes(currentUser.uid) && g.members.includes(selectedFriend));
+  const groupOptions = groups.filter(g => sharedGroups.includes(g) || g.id === pickedGroup);
+  const allowNoGroup = !initialExpense?.groupId &&
+    (sharedGroups.length === 0 || pickedGroup === null || owedByMe(null) !== 0);
+  const selectedGroup = pickedGroup !== undefined
+    ? pickedGroup
+    : [...sharedGroups].sort((a, b) => owedByMe(b.id) - owedByMe(a.id))[0]?.id || null;
+  const outstanding = owedByMe(selectedGroup);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!amount || !selectedFriend || isSubmitting) return;
 
-    const totalAmount = parseFloat(amount);
-    if (isNaN(totalAmount) || totalAmount <= 0) return;
+    const totalCents = toCents(parseFloat(amount));
+    if (!(totalCents > 0)) return;
 
     setError('');
     setIsSubmitting(true);
     try {
-      const splits: Record<string, { paid: number; owed: number }> = {
-        [currentUser.uid]: { paid: totalAmount, owed: 0 },
-        [selectedFriend]: { paid: 0, owed: totalAmount }
-      };
+      const [payerId, receiverId] = received
+        ? [selectedFriend, currentUser.uid]
+        : [currentUser.uid, selectedFriend];
 
       const expenseData = {
         description: 'Payment',
-        amount: totalAmount,
-        payerId: currentUser.uid,
+        amount: fromCents(totalCents),
+        payerId,
+        ...(selectedGroup && { groupId: selectedGroup }),
         participants: [currentUser.uid, selectedFriend],
-        splits,
+        splits: buildSplits(totalCents, { [receiverId]: totalCents }, payerId),
         type: 'settlement' as const,
         paymentMethod
       };
@@ -72,14 +96,11 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
 
   const currencySymbol = getCurrencySymbol(userProfile?.currency);
   const selectedUserUpi = selectedFriend && users[selectedFriend]?.upiId;
-  const upiLink = selectedUserUpi && amount ? `upi://pay?pa=${selectedUserUpi}&pn=${encodeURIComponent(users[selectedFriend]?.displayName || 'Friend')}&am=${amount}` : null;
+  const upiLink = !received && selectedUserUpi && amount ? `upi://pay?pa=${selectedUserUpi}&pn=${encodeURIComponent(users[selectedFriend]?.displayName || 'Friend')}&am=${amount}` : null;
 
   const isLocked = isSubmitting || isReadOnly;
   const title = isReadOnly ? 'Payment details' : initialExpense ? 'Edit payment' : 'Settle up';
   const friendName = selectedFriend ? users[selectedFriend]?.displayName || 'Friend' : 'Choose a person';
-  // On a payment someone else recorded, the money came to you.
-  const paidByMe = !initialExpense || initialExpense.payerId === currentUser.uid;
-
   // Keep the current person selectable even if they have left every shared group.
   const options = selectedFriend && !friendsIds.includes(selectedFriend) ? [selectedFriend, ...friendsIds] : friendsIds;
 
@@ -106,7 +127,7 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
   if (options.length === 0) {
     return (
       <Modal title={title} onClose={onClose}>
-        <EmptyState icon={Users} title="No one to settle up with yet" text="People appear here once they join one of your groups." />
+        <EmptyState icon={Users} title="No one to settle up with yet" text="People appear here once you share a group or an expense." />
       </Modal>
     );
   }
@@ -133,7 +154,7 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
       <form id="settle-form" onSubmit={handleSubmit} className="space-y-5">
         {/* Who pays whom */}
         <div className="flex items-center justify-center gap-4 rounded-2xl bg-slate-50 p-4">
-          {(paidByMe ? [me, friend] : [friend, me]).map((person, i) => (
+          {(received ? [friend, me] : [me, friend]).map((person, i) => (
             <React.Fragment key={person.name}>
               {i === 1 && <ArrowRight aria-label="paid" className="h-5 w-5 shrink-0 text-slate-500" />}
               <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
@@ -144,15 +165,42 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
           ))}
         </div>
 
+        <Segmented
+          label="Direction"
+          options={[{ key: 'paid', label: 'I paid' }, { key: 'received', label: 'I got paid' }]}
+          value={received ? 'received' : 'paid'}
+          onChange={key => setReceived(key === 'received')}
+          disabled={isLocked}
+        />
+
         <div>
-          <label htmlFor="settle-friend" className="field-label">{paidByMe ? 'You paid' : 'Paid by'}</label>
-          <select id="settle-friend" required value={selectedFriend} onChange={(e) => setSelectedFriend(e.target.value)} disabled={isLocked} className="field">
+          <label htmlFor="settle-friend" className="field-label">{received ? 'Paid by' : 'Paid to'}</label>
+          <select id="settle-friend" required value={selectedFriend} onChange={(e) => { setSelectedFriend(e.target.value); setPickedGroup(undefined); }} disabled={isLocked} className="field">
             <option value="" disabled>Choose a person</option>
             {options.map(id => (
               <option key={id} value={id}>{users[id]?.displayName || 'Unknown'}</option>
             ))}
           </select>
         </div>
+
+        {selectedFriend && (
+          <div>
+            <label htmlFor="settle-group" className="field-label">Group</label>
+            <select id="settle-group" value={selectedGroup || ''} onChange={(e) => setPickedGroup(e.target.value || null)} disabled={isLocked} className="field">
+              {groupOptions.map(g => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+              {allowNoGroup && <option value="">No group</option>}
+            </select>
+            {!initialExpense && (
+              <p className="mt-1.5 text-sm text-slate-600">
+                {outstanding > 0
+                  ? `${received ? 'They owe you' : 'You owe them'} ${formatMoney(fromCents(outstanding), userProfile?.currency)} here.`
+                  : `${received ? "They don't" : "You don't"} owe anything here.`}
+              </p>
+            )}
+          </div>
+        )}
 
         <div>
           <label htmlFor="settle-amount" className="field-label">Amount</label>
@@ -183,7 +231,7 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
           </select>
         </div>
 
-        {selectedFriend && !isReadOnly && (
+        {selectedFriend && !received && !isReadOnly && (
           upiLink ? (
             <div>
               <a href={upiLink} target="_blank" rel="noreferrer" onClick={() => setPaymentMethod('UPI')} className="btn-secondary w-full">Open UPI app to pay</a>

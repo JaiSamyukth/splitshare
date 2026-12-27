@@ -1,17 +1,23 @@
 import React, { useState } from 'react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
+import { useChat } from '../context/ChatContext';
 import { useNavigate } from 'react-router-dom';
 import { ChevronDown, Loader2, Users } from 'lucide-react';
 import clsx from 'clsx';
 import { formatMoney, getCurrencySymbol } from '../utils/currency';
+import { knownPeople } from '../utils/people';
 import { useFeedback } from './Feedback';
 import { Avatar, EmptyState, Modal, Segmented } from './ui';
-
+import { buildSplits, fromCents, isEqualSplit, sharers, splitByWeights, splitPercentages, toCents } from '../utils/balances';
 import { Expense } from '../types';
 
-export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }: { onClose: () => void, initialExpense?: Expense, isReadOnly?: boolean }) {
-  const { addExpense, editExpense, deleteExpense, users, groups } = useData();
+/** Expenses with one person outside any group use this in place of a group ID in the form. */
+const personValue = (uid: string) => `person:${uid}`;
+
+export default function AddExpenseModal({ onClose, initialExpense, isReadOnly, defaultGroupId, defaultFriendId }: { onClose: () => void, initialExpense?: Expense, isReadOnly?: boolean, defaultGroupId?: string, defaultFriendId?: string }) {
+  const { addExpense, editExpense, deleteExpense, users, groups, expenses } = useData();
+  const { chatPartners } = useChat();
   const { currentUser, userProfile } = useAuth();
   const { toast, confirm } = useFeedback();
   const navigate = useNavigate();
@@ -20,10 +26,29 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
 
   const activeGroups = groups.filter(g => g.members.includes(currentUser.uid));
 
-  const [selectedGroup, setSelectedGroup] = useState<string>(initialExpense?.groupId || activeGroups[0]?.id || '');
+  const initialFriendId = initialExpense
+    ? (!initialExpense.groupId && Object.keys(initialExpense.splits).find(id => id !== currentUser.uid))
+    : defaultFriendId;
+  const people = Array.from(new Set([
+    ...(initialFriendId ? [initialFriendId] : []),
+    ...knownPeople(currentUser.uid, groups, expenses, chatPartners),
+  ]));
+
+  // Everyone who can be part of an expense saved to this group, or with this person.
+  const peopleIn = (value: string) => {
+    const friendId = people.find(id => personValue(id) === value);
+    return friendId ? [currentUser.uid, friendId] : groups.find(g => g.id === value)?.members || [];
+  };
+
+  const [selectedGroup, setSelectedGroup] = useState<string>(
+    initialFriendId ? personValue(initialFriendId)
+      : initialExpense?.groupId || defaultGroupId || activeGroups[0]?.id || (people[0] ? personValue(people[0]) : '')
+  );
   const [category, setCategory] = useState<string>(initialExpense?.category || 'General');
   const [amount, setAmount] = useState(initialExpense?.amount?.toString() || '');
-  const [splitType, setSplitType] = useState<'equal' | 'exact' | 'percentage' | 'shares'>('equal');
+  const [splitType, setSplitType] = useState<'equal' | 'exact' | 'percentage' | 'shares'>(
+    initialExpense && !isEqualSplit(initialExpense) ? 'exact' : 'equal'
+  );
   const [payerId, setPayerId] = useState<string>(initialExpense?.payerId || currentUser.uid);
   const [description, setDescription] = useState(initialExpense?.description || '');
   const [paymentMethod, setPaymentMethod] = useState<string>(initialExpense?.paymentMethod || 'Cash');
@@ -31,10 +56,14 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>(
-    initialExpense?.participants || (groups.find(g => g.id === (initialExpense?.groupId || activeGroups[0]?.id))?.members || [])
+    initialExpense ? sharers(initialExpense) : peopleIn(selectedGroup)
   );
   
-  const [exactAmounts, setExactAmounts] = useState<Record<string, string>>({});
+  const [exactAmounts, setExactAmounts] = useState<Record<string, string>>(() =>
+    initialExpense
+      ? Object.fromEntries(sharers(initialExpense).map(id => [id, initialExpense.splits[id].owed.toFixed(2)]))
+      : {}
+  );
   const [percentages, setPercentages] = useState<Record<string, string>>({});
   const [shares, setShares] = useState<Record<string, string>>({});
 
@@ -45,7 +74,30 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
     }
   };
 
-  const money = (value: number) => formatMoney(value, userProfile?.currency);
+  const currencySymbol = getCurrencySymbol(userProfile?.currency);
+
+  // People who have left the group stay listed on expenses they were part of.
+  const currentGroupMembers = Array.from(new Set([
+    ...peopleIn(selectedGroup),
+    ...(initialExpense && initialExpense.groupId === selectedGroup ? [...sharers(initialExpense), initialExpense.payerId] : []),
+  ]));
+
+  // The preview and the saved expense both use these numbers.
+  const totalCents = toCents(parseFloat(amount) || 0);
+  const weights: Record<string, number> = Object.fromEntries(selectedParticipants.map(p => [
+    p,
+    splitType === 'percentage' ? parseFloat(percentages[p]) || 0
+      : splitType === 'shares' ? parseFloat(shares[p] || '1') || 0
+      : 1,
+  ]));
+  const owedCents: Record<string, number> = splitType === 'exact'
+    ? Object.fromEntries(selectedParticipants.map(p => [p, toCents(parseFloat(exactAmounts[p]) || 0)]))
+    : splitType === 'percentage'
+      ? splitPercentages(totalCents, weights)
+      : splitByWeights(totalCents, weights);
+  const assignedCents = Object.values(owedCents).reduce((total, cents) => total + cents, 0);
+
+  const money = (cents: number) => formatMoney(fromCents(cents), userProfile?.currency);
 
   const handleDelete = async () => {
     if (!initialExpense) return;
@@ -75,79 +127,44 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
     const totalAmount = parseFloat(amount);
     if (isNaN(totalAmount) || totalAmount <= 0) return;
 
-    const group = groups.find(g => g.id === selectedGroup);
-    if (!group) return;
+    const isGroup = groups.some(g => g.id === selectedGroup);
+    if (!isGroup && peopleIn(selectedGroup).length === 0) return;
     
     // Safety check - need at least one participant
     if (selectedParticipants.length === 0) {
       setError('Choose at least one person to split with.');
       return;
     }
-    const participants = selectedParticipants;
 
-    const splits: Record<string, { paid: number; owed: number }> = {};
-    
-    if (splitType === 'equal') {
-      const splitAmount = totalAmount / participants.length;
-      participants.forEach(p => {
-        splits[p] = {
-          paid: p === payerId ? totalAmount : 0,
-          owed: splitAmount
-        };
-      });
-    } else if (splitType === 'exact') {
-      let totalExact = 0;
-      participants.forEach(p => {
-        const amt = parseFloat(exactAmounts[p] || '0');
-        totalExact += amt;
-        splits[p] = {
-          paid: p === payerId ? totalAmount : 0,
-          owed: amt
-        };
-      });
-      if (Math.abs(totalExact - totalAmount) > 0.01) {
-        setError(`The amounts add up to ${money(totalExact)}, but the total is ${money(totalAmount)}.`);
-        return;
-      }
-    } else if (splitType === 'percentage') {
-      let totalPercent = 0;
-      participants.forEach(p => {
-        const pct = parseFloat(percentages[p] || '0');
-        totalPercent += pct;
-        splits[p] = {
-          paid: p === payerId ? totalAmount : 0,
-          owed: (totalAmount * pct) / 100
-        };
-      });
-      if (Math.abs(totalPercent - 100) > 0.01) {
-        setError(`The percentages add up to ${totalPercent}%. They need to reach 100%.`);
-        return;
-      }
-    } else if (splitType === 'shares') {
-      let totalShares = 0;
-      participants.forEach(p => {
-        totalShares += parseFloat(shares[p] || '1');
-      });
-      if (totalShares <= 0) {
-        setError('At least one person needs a share above 0.');
-        return;
-      }
-      participants.forEach(p => {
-        const share = parseFloat(shares[p] || '1');
-        splits[p] = {
-          paid: p === payerId ? totalAmount : 0,
-          owed: (totalAmount * share) / totalShares
-        };
-      });
+    if (splitType === 'exact' && assignedCents !== totalCents) {
+      setError(`The amounts add up to ${money(assignedCents)}, but the total is ${money(totalCents)}.`);
+      return;
     }
+    if (splitType === 'percentage') {
+      const totalPercent = selectedParticipants.reduce((total, p) => total + (weights[p] || 0), 0);
+      // Allow for thirds, such as 33.33 three times.
+      if (Math.abs(totalPercent - 100) > 0.05) {
+        setError(`The percentages add up to ${Number(totalPercent.toFixed(2))}%. They need to reach 100%.`);
+        return;
+      }
+    }
+    if (splitType === 'shares' && assignedCents !== totalCents) {
+      setError('At least one person needs a share above 0.');
+      return;
+    }
+
+    // Whoever recorded the expense stays on it, even with no share of the cost.
+    const creatorId = initialExpense?.creatorId || currentUser.uid;
+    const splits = buildSplits(totalCents, { [creatorId]: 0, ...owedCents }, payerId);
+    const participants = Object.keys(splits);
 
     setIsSubmitting(true);
     try {
       const expenseData = {
-        description: description || 'Group Expense',
-        amount: totalAmount,
-        payerId: payerId || currentUser.uid,
-        groupId: selectedGroup,
+        description: description || (isGroup ? 'Group Expense' : 'Expense'),
+        amount: fromCents(totalCents),
+        payerId,
+        ...(isGroup && { groupId: selectedGroup }),
         participants,
         splits,
         category,
@@ -176,30 +193,6 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
     }
   };
 
-  const currentGroupMembers = groups.find(g => g.id === selectedGroup)?.members || [];
-  const selectedGroupMembers = selectedParticipants;
-
-  const totalAmountForDisplay = parseFloat(amount) || 0;
-  const currentSplits: Record<string, number> = {};
-  
-  if (splitType === 'equal') {
-    const splitAmount = totalAmountForDisplay / (selectedGroupMembers.length || 1);
-    selectedGroupMembers.forEach(p => currentSplits[p] = splitAmount);
-  } else if (splitType === 'exact') {
-    selectedGroupMembers.forEach(p => currentSplits[p] = parseFloat(exactAmounts[p] || '0') || 0);
-  } else if (splitType === 'percentage') {
-    selectedGroupMembers.forEach(p => currentSplits[p] = (totalAmountForDisplay * (parseFloat(percentages[p] || '0') || 0)) / 100);
-  } else if (splitType === 'shares') {
-    let totalShares = 0;
-    selectedGroupMembers.forEach(p => totalShares += parseFloat(shares[p] || '1') || 0);
-    selectedGroupMembers.forEach(p => {
-      const share = parseFloat(shares[p] || '1') || 0;
-      currentSplits[p] = totalShares > 0 ? (totalAmountForDisplay * share) / totalShares : 0;
-    });
-  }
-
-  const currencySymbol = getCurrencySymbol(userProfile?.currency);
-
   const splitOptions = [
     { key: 'equal' as const, label: 'Equally' },
     { key: 'exact' as const, label: 'Exact' },
@@ -211,17 +204,18 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
   const isLocked = isSubmitting || isReadOnly;
   const title = isReadOnly ? 'Expense details' : initialExpense ? 'Edit expense' : 'Add expense';
 
-  if (activeGroups.length === 0) {
+  if (activeGroups.length === 0 && people.length === 0) {
     return (
       <Modal title={title} onClose={onClose}>
         <EmptyState
           icon={Users}
-          title="Start with a group"
-          text="Expenses are shared inside a group. Create one, invite people, then add what you spent."
+          title="Add someone to split with"
+          text="Create a group for something you share, or find one person to split with directly."
           action={
-            <button type="button" className="btn-primary" onClick={() => { onClose(); navigate('/groups'); }}>
-              Go to groups
-            </button>
+            <div className="flex flex-wrap justify-center gap-3">
+              <button type="button" className="btn-primary" onClick={() => { onClose(); navigate('/groups'); }}>Go to groups</button>
+              <button type="button" className="btn-secondary" onClick={() => { onClose(); navigate('/people'); }}>Find a person</button>
+            </div>
           }
         />
       </Modal>
@@ -282,7 +276,7 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
         {/* Group and payer */}
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label htmlFor="expense-group" className="field-label">Group</label>
+            <label htmlFor="expense-group" className="field-label">Group or person</label>
             <select
               id="expense-group"
               value={selectedGroup}
@@ -290,16 +284,22 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
                 const groupId = e.target.value;
                 setSelectedGroup(groupId);
                 setPayerId(currentUser.uid);
-                const group = groups.find(g => g.id === groupId);
-                if (group) setSelectedParticipants(group.members);
+                setSelectedParticipants(peopleIn(groupId));
               }}
-              disabled={isLocked}
+              disabled={isLocked || (!!initialExpense && !initialExpense.groupId)}
               className="field truncate"
               required
             >
-              {activeGroups.map(g => (
-                <option key={g.id} value={g.id}>{g.name}</option>
-              ))}
+              {activeGroups.length > 0 && (
+                <optgroup label="Groups">
+                  {activeGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                </optgroup>
+              )}
+              {people.length > 0 && !initialExpense?.groupId && (
+                <optgroup label="Just one person">
+                  {people.map(id => <option key={id} value={personValue(id)}>{users[id]?.displayName || 'Unknown'}</option>)}
+                </optgroup>
+              )}
             </select>
           </div>
           <div>
@@ -332,7 +332,7 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
                     <span className={clsx('truncate text-sm font-medium', isSelected ? 'text-slate-900' : 'text-slate-500')}>{nameOf(m)}</span>
                   </label>
                   {isSelected && splitType !== 'exact' && (
-                    <span className="shrink-0 text-sm font-semibold text-slate-700">{money(currentSplits[m] || 0)}</span>
+                    <span className="shrink-0 text-sm font-semibold text-slate-700">{money(owedCents[m] || 0)}</span>
                   )}
                   {isSelected && splitType !== 'equal' && (
                     <div className="relative w-24 shrink-0">
@@ -361,6 +361,11 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly }:
               );
             })}
           </ul>
+          {splitType === 'exact' && assignedCents !== totalCents && (
+            <p className="text-right text-sm font-medium text-negative">
+              {money(totalCents - assignedCents)} {assignedCents < totalCents ? 'left to assign' : 'too much'}
+            </p>
+          )}
         </fieldset>
 
         {/* Optional details */}

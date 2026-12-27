@@ -1,35 +1,54 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, updateDoc, deleteDoc, getDocs } from 'firebase/firestore';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, updateDoc, deleteDoc, getDoc, getDocs, orderBy, limit } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from './AuthContext';
 import { Expense, Group, User } from '../types';
+import { normalizeExpense } from '../utils/balances';
+import { normalizeUsername } from '../utils/username';
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrorHandler';
 
 interface DataContextType {
   /** True until the first expenses and groups arrive, so empty lists aren't mistaken for no data. */
   loading: boolean;
+  /** Expenses the current user has a part in. */
   expenses: Expense[];
+  /** Every expense in each group. A group is missing until its expenses load, or if they can't be read. */
+  groupLedgers: Record<string, Expense[]>;
   groups: Group[];
   users: Record<string, User>;
   addExpense: (expense: Omit<Expense, 'id' | 'createdAt'>) => Promise<void>;
   editExpense: (id: string, expense: Partial<Omit<Expense, 'id' | 'createdAt'>>) => Promise<void>;
   deleteExpense: (id: string) => Promise<void>;
   createGroup: (name: string, memberIds: string[]) => Promise<void>;
-  getUserByEmail: (email: string) => Promise<User | null>;
+  /** Up to 6 other people whose username starts with the text. Throws if the search fails. */
+  searchUsersByUsername: (text: string) => Promise<User[]>;
+  /** The person with exactly this username, or null. Throws if the lookup fails. */
+  getUserByUsername: (username: string) => Promise<User | null>;
   acceptGroupInvite: (groupId: string) => Promise<void>;
   rejectGroupInvite: (groupId: string) => Promise<void>;
   removeGroupMember: (groupId: string, memberId: string) => Promise<void>;
   inviteToGroup: (groupId: string, memberIds: string[]) => Promise<void>;
   deleteGroup: (groupId: string) => Promise<void>;
+  renameGroup: (groupId: string, name: string) => Promise<void>;
+  transferGroup: (groupId: string, ownerId: string) => Promise<void>;
+  /** Fetches profiles that are not loaded yet, for people outside the user's groups and expenses. */
+  loadUsers: (ids: string[]) => Promise<void>;
 }
 
 const DataContext = createContext<DataContextType | undefined>(undefined);
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
-  const { currentUser } = useAuth();
-  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const { currentUser, userProfile } = useAuth();
+  const [myExpenses, setMyExpenses] = useState<Expense[]>([]);
+  const [groupLedgers, setGroupLedgers] = useState<Record<string, Expense[]>>({});
   const [groups, setGroups] = useState<Group[]>([]);
-  const [users, setUsers] = useState<Record<string, User>>({});
+  const [fetchedUsers, setUsers] = useState<Record<string, User>>({});
+
+  // Fetched profiles aren't refreshed, so take the signed-in user's from where they edit it.
+  const users = useMemo(
+    () => (userProfile ? { ...fetchedUsers, [userProfile.uid]: userProfile } : fetchedUsers),
+    [fetchedUsers, userProfile],
+  );
 
   const [expensesLoaded, setExpensesLoaded] = useState(false);
   const [groupsLoaded, setGroupsLoaded] = useState(false);
@@ -38,7 +57,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     setExpensesLoaded(false);
     setGroupsLoaded(false);
     if (!currentUser) {
-      setExpenses([]);
+      setMyExpenses([]);
       setGroups([]);
       setUsers({});
       return;
@@ -49,9 +68,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     // Listen to expenses
     const qExpenses = query(collection(db, 'expenses'), where('participants', 'array-contains', uid));
     const unsubExpenses = onSnapshot(qExpenses, (snapshot) => {
-      const exps = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Expense));
-      exps.sort((a, b) => b.date?.toMillis() - a.date?.toMillis());
-      setExpenses(exps);
+      const exps = snapshot.docs.map(doc => normalizeExpense({ id: doc.id, ...doc.data() } as Expense));
+      setMyExpenses(exps);
       setExpensesLoaded(true);
     }, (error) => {
       setExpensesLoaded(true);
@@ -62,7 +80,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const qGroups = query(collection(db, 'groups'), where('members', 'array-contains', uid));
     const qPendingGroups = query(collection(db, 'groups'), where('pendingMembers', 'array-contains', uid));
     
-    const unsubGroups = onSnapshot(qGroups, (snapshot) => {
+    const unsubGroups = onSnapshot(qGroups, { includeMetadataChanges: true }, (snapshot) => {
+      // A group just joined or created shows up locally before the server has saved it.
+      // Loading its expenses and chat that early is refused, so wait for the save.
+      if (snapshot.metadata.hasPendingWrites) return;
       setGroups(prev => {
         const newGroups = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Group));
         // Merge with pending groups to avoid duplicates if any
@@ -92,6 +113,45 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     };
   }, [currentUser]);
 
+  // Simplifying debts needs every expense in a group, not only the ones the
+  // current user took part in.
+  const memberGroupIds = currentUser
+    ? groups.filter(g => g.members.includes(currentUser.uid)).map(g => g.id).sort().join(',')
+    : '';
+  useEffect(() => {
+    if (!memberGroupIds) return;
+    const dropLedger = (groupId: string) =>
+      setGroupLedgers(({ [groupId]: _, ...rest }) => rest);
+
+    const unsubscribes = memberGroupIds.split(',').map(groupId =>
+      onSnapshot(
+        query(collection(db, 'expenses'), where('groupId', '==', groupId)),
+        (snapshot) => setGroupLedgers(prev => ({
+          ...prev,
+          [groupId]: snapshot.docs.map(doc => normalizeExpense({ id: doc.id, ...doc.data() } as Expense)),
+        })),
+        (error) => {
+          console.error(`Could not load all expenses for group ${groupId}`, error);
+          dropLedger(groupId);
+        },
+      ),
+    );
+    return () => {
+      unsubscribes.forEach(unsubscribe => unsubscribe());
+      setGroupLedgers({});
+    };
+  }, [currentUser, memberGroupIds]);
+
+  const expenses = useMemo(() => {
+    const byId = new Map<string, Expense>(myExpenses.map(e => [e.id, e]));
+    // Older expenses can leave the payer out of `participants`, so the payer
+    // only finds them through the group.
+    Object.values(groupLedgers).flat().forEach((e: Expense) => {
+      if (currentUser && e.splits[currentUser.uid]) byId.set(e.id, e);
+    });
+    return [...byId.values()].sort((a, b) => b.date?.toMillis() - a.date?.toMillis());
+  }, [myExpenses, groupLedgers, currentUser]);
+
   // Fetch users involved in friendships, groups, expenses
   useEffect(() => {
     if (!currentUser) return;
@@ -104,9 +164,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         g.members.forEach(u => userIds.add(u));
         g.pendingMembers?.forEach(u => userIds.add(u));
       });
-      expenses.forEach(e => e.participants.forEach(u => userIds.add(u)));
+      [...expenses, ...Object.values(groupLedgers).flat()].forEach(e => Object.keys(e.splits).forEach(u => userIds.add(u)));
 
-      const newUsers = { ...users };
+      const newUsers = { ...fetchedUsers };
       let updated = false;
 
       for (const uid of userIds) {
@@ -127,12 +187,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (updated) {
-        setUsers(newUsers);
+        setUsers(prev => ({ ...prev, ...newUsers }));
       }
     };
 
     fetchUsers();
-  }, [groups, expenses, currentUser]);
+  }, [groups, expenses, groupLedgers, currentUser]);
 
   const addExpense = async (expense: Omit<Expense, 'id' | 'createdAt'>) => {
     try {
@@ -164,17 +224,25 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const getUserByEmail = async (email: string): Promise<User | null> => {
-    try {
-      const q = query(collection(db, 'users'), where('email', '==', email));
-      const snap = await getDocs(q);
-      if (snap.empty) return null;
-      return snap.docs[0].data() as User;
-    } catch (error) {
-      console.error(error);
-      return null;
-    }
-  };
+  const uid = currentUser?.uid;
+  const searchUsersByUsername = useCallback(async (text: string): Promise<User[]> => {
+    const prefix = normalizeUsername(text);
+    if (!prefix) return [];
+    const maxResults = 6;
+    const snap = await getDocs(query(
+      collection(db, 'users'),
+      where('username', '>=', prefix),
+      where('username', '<', prefix + '\uf8ff'),
+      orderBy('username'),
+      limit(maxResults + 1), // One spare, because the signed-in user is dropped below.
+    ));
+    return snap.docs.map(d => d.data() as User).filter(u => u.uid !== uid).slice(0, maxResults);
+  }, [uid]);
+
+  const getUserByUsername = useCallback(async (username: string): Promise<User | null> => {
+    const snap = await getDocs(query(collection(db, 'users'), where('username', '==', normalizeUsername(username)), limit(1)));
+    return snap.empty ? null : snap.docs[0].data() as User;
+  }, []);
 
   const createGroup = async (name: string, memberIds: string[]) => {
     if (!currentUser) return;
@@ -275,13 +343,39 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const updateGroup = async (groupId: string, data: Partial<Group>) => {
+    try {
+      await updateDoc(doc(db, 'groups', groupId), data);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `groups/${groupId}`);
+      throw error;
+    }
+  };
+
+  const renameGroup = (groupId: string, name: string) => updateGroup(groupId, { name });
+  const transferGroup = (groupId: string, ownerId: string) => updateGroup(groupId, { createdBy: ownerId });
+
+  const loadUsers = async (ids: string[]) => {
+    const found: Record<string, User> = {};
+    await Promise.all(ids.filter(id => !users[id]).map(async id => {
+      try {
+        const snap = await getDoc(doc(db, 'users', id));
+        if (snap.exists()) found[id] = snap.data() as User;
+      } catch (error) {
+        console.error(`Could not load user ${id}`, error);
+      }
+    }));
+    if (Object.keys(found).length > 0) setUsers(prev => ({ ...prev, ...found }));
+  };
+
   return (
     <DataContext.Provider value={{ 
       loading: !expensesLoaded || !groupsLoaded,
-      expenses, groups, users, 
-      addExpense, editExpense, deleteExpense, getUserByEmail,
+      expenses, groupLedgers, groups, users, 
+      addExpense, editExpense, deleteExpense, searchUsersByUsername, getUserByUsername,
       createGroup, acceptGroupInvite, rejectGroupInvite,
-      removeGroupMember, inviteToGroup, deleteGroup
+      removeGroupMember, inviteToGroup, deleteGroup,
+      renameGroup, transferGroup, loadUsers
     }}>
       {children}
     </DataContext.Provider>

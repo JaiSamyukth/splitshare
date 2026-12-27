@@ -4,77 +4,40 @@ import { useAuth } from '../context/AuthContext';
 import { Link } from 'react-router-dom';
 import { ChevronRight, Mail, Receipt, Users } from 'lucide-react';
 import clsx from 'clsx';
-import ExpenseModal from '../components/ExpenseModal';
-import ExpenseRow from '../components/ExpenseRow';
+import ExpenseList from '../components/ExpenseList';
 import SettleUpModal from '../components/SettleUpModal';
+import UnlinkedPayments from '../components/UnlinkedPayments';
 import { Avatar, EmptyState, ListSkeleton } from '../components/ui';
-import { Expense } from '../types';
+import { Balance, useBalances } from '../hooks/useBalances';
+import { fromCents } from '../utils/balances';
 import { formatMoney } from '../utils/currency';
 
 export default function Dashboard() {
   const { expenses, users, groups, loading } = useData();
   const { currentUser, userProfile } = useAuth();
   const [isSettleModalOpen, setIsSettleModalOpen] = useState(false);
-  const [settlePrefill, setSettlePrefill] = useState<{userId: string, amount: number} | null>(null);
-  const [viewingExpense, setViewingExpense] = useState<Expense | null>(null);
+  const [settlePrefill, setSettlePrefill] = useState<Balance | null>(null);
+
+  const balances = useBalances();
 
   if (!currentUser) return null;
 
   const activeGroups = groups.filter(g => g.members.includes(currentUser.uid));
+  const totalOwedToMe = balances.reduce((total, b) => total + Math.max(b.cents, 0), 0);
+  const totalIOwe = balances.reduce((total, b) => total - Math.min(b.cents, 0), 0);
+  const totalNetBalance = totalOwedToMe - totalIOwe;
+  const groupName = (id: string | null) => (id && groups.find(g => g.id === id)?.name) || 'No group';
 
-  let totalOwedToMe = 0;
-  let totalIOwe = 0;
-
-  const balances: Record<string, number> = {};
-
-  expenses.forEach(exp => {
-    const mySplit = exp.splits[currentUser.uid];
-    if (!mySplit) return;
-
-    const myNet = mySplit.paid - mySplit.owed;
-    if (myNet === 0) return;
-
-    const others = Object.entries(exp.splits).filter(([uid]) => uid !== currentUser.uid) as [string, { paid: number; owed: number }][];
-    
-    if (others.length === 1) {
-      const [otherId] = others[0];
-      balances[otherId] = (balances[otherId] || 0) + myNet;
-    } else {
-      const totalPositive = Object.values(exp.splits).reduce((sum: number, s: any) => sum + Math.max(0, s.paid - s.owed), 0) as number;
-      
-      others.forEach(([otherId, otherSplit]) => {
-        const otherNet = otherSplit.paid - otherSplit.owed;
-        if (myNet > 0 && otherNet < 0) {
-          const proportion = myNet / totalPositive;
-          balances[otherId] = (balances[otherId] || 0) + (Math.abs(otherNet) * proportion);
-        } else if (myNet < 0 && otherNet > 0) {
-          const proportion = otherNet / totalPositive;
-          balances[otherId] = (balances[otherId] || 0) - (Math.abs(myNet) * proportion);
-        }
-      });
-    }
-  });
-
-  let totalNetBalance = 0;
-  Object.values(balances).forEach(bal => {
-    totalNetBalance += bal;
-    if (bal > 0.01) totalOwedToMe += bal;
-    if (bal < -0.01) totalIOwe += Math.abs(bal);
-  });
-
-  const youOweList = Object.entries(balances).filter(([_, bal]) => bal < -0.01);
-  const youAreOwedList = Object.entries(balances).filter(([_, bal]) => bal > 0.01);
-
-  const money = (amount: number) => formatMoney(amount, userProfile?.currency);
+  const money = (cents: number) => formatMoney(fromCents(cents), userProfile?.currency);
   const invites = groups.filter(g => g.pendingMembers?.includes(currentUser.uid)).length;
 
   // What you owe comes first: it is the part you can act on.
   const people = [
-    ...youOweList.sort((a, b) => a[1] - b[1]),
-    ...youAreOwedList.sort((a, b) => b[1] - a[1]),
+    ...balances.filter(b => b.cents < 0).sort((a, b) => a.cents - b.cents),
+    ...balances.filter(b => b.cents > 0).sort((a, b) => b.cents - a.cents),
   ];
 
-  const openSettleUp = (prefill: { userId: string, amount: number } | null) => {
+  const openSettleUp = (prefill: Balance | null) => {
     setSettlePrefill(prefill);
     setIsSettleModalOpen(true);
   };
@@ -99,7 +62,7 @@ export default function Dashboard() {
       <section className="rounded-3xl bg-[var(--color-brand-dark)] p-5 text-white sm:flex sm:items-center sm:justify-between sm:p-8">
         <div>
           <h2 className="text-sm font-medium text-emerald-100">
-            {totalNetBalance > 0.01 ? 'Overall, you are owed' : totalNetBalance < -0.01 ? 'Overall, you owe' : 'Overall balance'}
+            {totalNetBalance > 0 ? 'Overall, you are owed' : totalNetBalance < 0 ? 'Overall, you owe' : 'Overall balance'}
           </h2>
           <p className="mt-1 font-display text-4xl font-bold tracking-tight sm:text-5xl">
             {people.length === 0 ? 'All settled up' : money(totalNetBalance)}
@@ -121,6 +84,8 @@ export default function Dashboard() {
         )}
       </section>
 
+      <UnlinkedPayments />
+
       {activeGroups.length === 0 && expenses.length === 0 ? (
         <EmptyState
           icon={Users}
@@ -137,22 +102,26 @@ export default function Dashboard() {
               <p className="card p-5 text-sm text-slate-600">Nobody owes anything right now.</p>
             ) : (
               <ul className="card divide-y divide-slate-100">
-                {people.map(([userId, bal]) => (
-                  <li key={userId} className="flex items-center gap-3 p-4">
-                    <Avatar name={users[userId]?.displayName} photoURL={users[userId]?.photoURL} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold text-slate-900">{users[userId]?.displayName || 'Unknown'}</p>
-                      <p className={clsx('text-sm font-medium', bal > 0 ? 'text-positive' : 'text-negative')}>
-                        {bal > 0 ? 'owes you' : 'you owe'} {money(bal)}
-                      </p>
-                    </div>
-                    {bal < 0 && (
-                      <button type="button" onClick={() => openSettleUp({ userId, amount: Math.abs(bal) })} className="btn-secondary px-4">
-                        Pay
+                {people.map(balance => {
+                  const { userId, groupId, cents } = balance;
+                  return (
+                    <li key={`${userId}-${groupId}`} className="flex items-center gap-3 p-4">
+                      <Link to={`/people/${userId}`} className="flex min-w-0 flex-1 items-center gap-3">
+                        <Avatar name={users[userId]?.displayName} photoURL={users[userId]?.photoURL} />
+                        <span className="min-w-0">
+                          <span className="block truncate font-semibold text-slate-900">{users[userId]?.displayName || 'Unknown'}</span>
+                          <span className={clsx('block text-sm font-medium', cents > 0 ? 'text-positive' : 'text-negative')}>
+                            {cents > 0 ? 'owes you' : 'you owe'} {money(cents)}
+                          </span>
+                          <span className="block truncate text-sm text-slate-600">{groupName(groupId)}</span>
+                        </span>
+                      </Link>
+                      <button type="button" onClick={() => openSettleUp(balance)} className="btn-secondary px-4">
+                        {cents > 0 ? 'Got paid' : 'Pay'}
                       </button>
-                    )}
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>
@@ -170,11 +139,7 @@ export default function Dashboard() {
             {expenses.length === 0 ? (
               <EmptyState icon={Receipt} title="No expenses yet" text="Use the Add expense button to record the first thing someone paid for." />
             ) : (
-              <ul className="space-y-2">
-                {expenses.slice(0, 5).map(exp => (
-                  <li key={exp.id}><ExpenseRow expense={exp} onClick={() => setViewingExpense(exp)} showDate /></li>
-                ))}
-              </ul>
+              <ExpenseList expenses={expenses.slice(0, 5)} />
             )}
           </section>
         </div>
@@ -187,10 +152,11 @@ export default function Dashboard() {
             setSettlePrefill(null);
           }}
           prefillUserId={settlePrefill?.userId}
-          prefillAmount={settlePrefill?.amount}
+          prefillAmount={settlePrefill ? fromCents(Math.abs(settlePrefill.cents)) : undefined}
+          prefillGroupId={settlePrefill?.groupId}
+          prefillReceived={!!settlePrefill && settlePrefill.cents > 0}
         />
       )}
-      {viewingExpense && <ExpenseModal expense={viewingExpense} onClose={() => setViewingExpense(null)} />}
     </div>
   );
 }
