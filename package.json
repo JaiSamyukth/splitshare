@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
+    "test": "tsx --test src/utils/*.test.ts",
     "dev:local": "npm run dev -- --mode emulator",
     "emulators": "npx firebase-tools@14 emulators:start --only auth,firestore --project demo-splitshare",
     "test:rules": "npx firebase-tools@14 emulators:exec --only firestore --project demo-splitshare-rules \"node --test tests/*.test.mjs\""

@@ -3,17 +3,27 @@ import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import { X, ArrowRightLeft, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { useBalances } from '../hooks/useBalances';
+import { buildSplits, formatCents, fromCents, toCents } from '../utils/balances';
 import { getCurrencySymbol } from '../utils/currency';
 import { Expense } from '../types';
 
-export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, initialExpense, isReadOnly }: { onClose: () => void, prefillUserId?: string, prefillAmount?: number, initialExpense?: Expense, isReadOnly?: boolean }) {
+export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, prefillGroupId, prefillReceived, initialExpense, isReadOnly }: { onClose: () => void, prefillUserId?: string, prefillAmount?: number, prefillGroupId?: string | null, prefillReceived?: boolean, initialExpense?: Expense, isReadOnly?: boolean }) {
   const { addExpense, editExpense, deleteExpense, groups, users } = useData();
   const { currentUser, userProfile } = useAuth();
   
-  const [amount, setAmount] = useState(initialExpense?.amount?.toString() || (prefillAmount ? prefillAmount.toString() : ''));
+  const [amount, setAmount] = useState(initialExpense?.amount?.toString() || (prefillAmount ? prefillAmount.toFixed(2) : ''));
   const [selectedFriend, setSelectedFriend] = useState<string>(
     initialExpense ? initialExpense.participants.find(p => p !== currentUser?.uid) || '' : (prefillUserId || '')
   );
+  // Which way the money went: paid by the current user, or received by them.
+  const [received, setReceived] = useState(
+    initialExpense ? initialExpense.payerId !== currentUser?.uid : !!prefillReceived
+  );
+  const [pickedGroup, setPickedGroup] = useState<string | null | undefined>(
+    initialExpense ? initialExpense.groupId || null : prefillGroupId
+  );
+  const balances = useBalances();
   const [paymentMethod, setPaymentMethod] = useState<string>(initialExpense?.paymentMethod || 'Cash');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -21,26 +31,40 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
 
   const friendsIds = Array.from(new Set(groups.flatMap(g => g.members))).filter(id => id !== currentUser.uid);
 
+  // A payment only lowers a group's balance if it is saved with that group.
+  const owedByMe = (groupId: string | null) => {
+    const cents = balances.find(b => b.userId === selectedFriend && b.groupId === groupId)?.cents || 0;
+    return received ? cents : -cents;
+  };
+  const sharedGroups = groups.filter(g => g.members.includes(currentUser.uid) && g.members.includes(selectedFriend));
+  const groupOptions = groups.filter(g => sharedGroups.includes(g) || g.id === pickedGroup);
+  const allowNoGroup = !initialExpense?.groupId &&
+    (sharedGroups.length === 0 || pickedGroup === null || owedByMe(null) !== 0);
+  const selectedGroup = pickedGroup !== undefined
+    ? pickedGroup
+    : [...sharedGroups].sort((a, b) => owedByMe(b.id) - owedByMe(a.id))[0]?.id || null;
+  const outstanding = owedByMe(selectedGroup);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!amount || !selectedFriend || isSubmitting) return;
 
-    const totalAmount = parseFloat(amount);
-    if (isNaN(totalAmount) || totalAmount <= 0) return;
+    const totalCents = toCents(parseFloat(amount));
+    if (!(totalCents > 0)) return;
 
     setIsSubmitting(true);
     try {
-      const splits: Record<string, { paid: number; owed: number }> = {
-        [currentUser.uid]: { paid: totalAmount, owed: 0 },
-        [selectedFriend]: { paid: 0, owed: totalAmount }
-      };
+      const [payerId, receiverId] = received
+        ? [selectedFriend, currentUser.uid]
+        : [currentUser.uid, selectedFriend];
 
       const expenseData = {
         description: 'Payment',
-        amount: totalAmount,
-        payerId: currentUser.uid,
+        amount: fromCents(totalCents),
+        payerId,
+        ...(selectedGroup && { groupId: selectedGroup }),
         participants: [currentUser.uid, selectedFriend],
-        splits,
+        splits: buildSplits(totalCents, { [receiverId]: totalCents }, payerId),
         type: 'settlement' as const,
         paymentMethod
       };
@@ -65,7 +89,7 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
 
   const currencySymbol = getCurrencySymbol(userProfile?.currency);
   const selectedUserUpi = selectedFriend && users[selectedFriend]?.upiId;
-  const upiLink = selectedUserUpi && amount ? `upi://pay?pa=${selectedUserUpi}&pn=${encodeURIComponent(users[selectedFriend]?.displayName || 'Friend')}&am=${amount}` : null;
+  const upiLink = !received && selectedUserUpi && amount ? `upi://pay?pa=${selectedUserUpi}&pn=${encodeURIComponent(users[selectedFriend]?.displayName || 'Friend')}&am=${amount}` : null;
 
   return (
     <AnimatePresence>
@@ -134,13 +158,32 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
               </div>
             </div>
 
+            {/* Direction */}
+            <div className="flex gap-1 rounded-xl bg-slate-100 p-1">
+              {[{ value: false, label: 'I paid' }, { value: true, label: 'I got paid' }].map(option => (
+                <button
+                  key={option.label}
+                  type="button"
+                  aria-pressed={received === option.value}
+                  onClick={() => setReceived(option.value)}
+                  disabled={isSubmitting || isReadOnly}
+                  className={`flex-1 rounded-lg py-2 text-sm font-medium transition-all ${received === option.value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+
             {/* Friend select */}
             <div>
-              <label className="block text-xs sm:text-sm font-medium text-slate-600 mb-1.5">You paid to:</label>
+              <label className="block text-xs sm:text-sm font-medium text-slate-600 mb-1.5">{received ? 'Paid by' : 'Paid to'}</label>
               <select
                 required
                 value={selectedFriend}
-                onChange={(e) => setSelectedFriend(e.target.value)}
+                onChange={(e) => {
+                  setSelectedFriend(e.target.value);
+                  setPickedGroup(undefined);
+                }}
                 disabled={isSubmitting || isReadOnly}
                 className="w-full rounded-xl border border-slate-200 px-4 py-2.5 sm:py-3 text-sm focus:border-[var(--color-brand)] focus:ring-2 focus:ring-[var(--color-brand)]/20 outline-none transition-all bg-white disabled:opacity-50"
               >
@@ -157,6 +200,31 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
                 ))}
               </select>
             </div>
+
+            {/* Group */}
+            {selectedFriend && (
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-slate-600 mb-1.5">Group</label>
+                <select
+                  value={selectedGroup || ''}
+                  onChange={(e) => setPickedGroup(e.target.value || null)}
+                  disabled={isSubmitting || isReadOnly}
+                  className="w-full rounded-xl border border-slate-200 px-4 py-2.5 sm:py-3 text-sm focus:border-[var(--color-brand)] focus:ring-2 focus:ring-[var(--color-brand)]/20 outline-none transition-all bg-white disabled:opacity-50"
+                >
+                  {groupOptions.map(g => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                  {allowNoGroup && <option value="">No group</option>}
+                </select>
+                {!initialExpense && (
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    {outstanding > 0
+                      ? `${received ? 'They owe you' : 'You owe them'} ${currencySymbol}${formatCents(outstanding)} here.`
+                      : `${received ? "They don't" : "You don't"} owe anything here.`}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Amount */}
             <div>
@@ -195,7 +263,7 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
 
             {/* Actions */}
             <div className="flex flex-col gap-3 pt-4 border-t border-slate-200/60 shrink-0">
-              {selectedFriend && !isReadOnly && (
+              {selectedFriend && !received && !isReadOnly && (
                 upiLink ? (
                   <a
                     href={upiLink}

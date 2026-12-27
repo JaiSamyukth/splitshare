@@ -149,6 +149,15 @@ service cloud.firestore {
              data.createdAt == request.time;
     }
 
+    function isGroupMember(groupId) {
+      return request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
+    }
+
+    // An expense may only be put in a group its author belongs to.
+    function canUseGroup(data) {
+      return !('groupId' in data) || isGroupMember(data.groupId);
+    }
+
     // ===============================================================
     // Rules
     // ===============================================================
@@ -229,13 +238,9 @@ service cloud.firestore {
       }
 
       match /messages/{messageId} {
-        function isMember() {
-          return isAuthenticated() &&
-                 request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
-        }
-        allow read: if isMember();
-        allow create: if isMember() && isValidMessage(request.resource.data);
-        allow delete: if isMember() && resource.data.senderId == request.auth.uid;
+        allow read: if isAuthenticated() && isGroupMember(groupId);
+        allow create: if isAuthenticated() && isGroupMember(groupId) && isValidMessage(request.resource.data);
+        allow delete: if isAuthenticated() && isGroupMember(groupId) && resource.data.senderId == request.auth.uid;
       }
     }
 
@@ -258,12 +263,18 @@ service cloud.firestore {
     }
 
     match /expenses/{expenseId} {
-      allow read: if isAuthenticated() && request.auth.uid in resource.data.participants;
+      // Group members can read every expense in the group, because working out
+      // who should pay whom needs all of them.
+      allow read: if isAuthenticated() &&
+                  (request.auth.uid in resource.data.participants ||
+                   ('groupId' in resource.data && isGroupMember(resource.data.groupId)));
       allow create: if isAuthenticated() && request.resource.data.creatorId == request.auth.uid &&
                     request.auth.uid in request.resource.data.participants &&
-                    isValidExpense(request.resource.data);
+                    isValidExpense(request.resource.data) &&
+                    canUseGroup(request.resource.data);
       allow update: if isAuthenticated() && request.auth.uid in resource.data.participants &&
                     isValidExpense(request.resource.data) &&
+                    (request.resource.data.get('groupId', '') == resource.data.get('groupId', '') || canUseGroup(request.resource.data)) &&
                     request.resource.data.creatorId == resource.data.creatorId &&
                     request.resource.data.createdAt == resource.data.createdAt;
       allow delete: if isAuthenticated() && request.auth.uid in resource.data.participants;

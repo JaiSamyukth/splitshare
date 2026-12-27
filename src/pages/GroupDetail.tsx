@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Fragment, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Crown, LogOut, Plus, Receipt, Trash2, UserMinus, X } from 'lucide-react';
 import { useData } from '../context/DataContext';
@@ -68,9 +68,9 @@ export default function GroupDetail() {
       />
 
       {tab === 'chat' ? (
-        <ChatPanel key={group.id} chat={groupChat(group.id)} expenses={expenses} />
+        <Fragment key={group.id}><ChatPanel chat={groupChat(group.id)} expenses={expenses} /></Fragment>
       ) : tab === 'members' ? (
-        <Members key={group.id} group={group} />
+        <Fragment key={group.id}><Members group={group} /></Fragment>
       ) : (
         <>
           <GroupBalances groupId={group.id} />

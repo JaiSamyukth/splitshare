@@ -38,7 +38,7 @@ export default function Analytics() {
       const mySplit = exp.splits[currentUser.uid];
       const payerId = exp.payerId || exp.creatorId;
 
-      if (mySplit) {
+      if (mySplit?.owed > 0) {
         totalSpent += mySplit.owed;
         expenseCount++;
 

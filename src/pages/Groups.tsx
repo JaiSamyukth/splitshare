@@ -1,21 +1,22 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
-import { FolderPlus, Users, Check, X, Settings, UserMinus, AlertTriangle, Loader2, ChevronRight } from 'lucide-react';
+import { FolderPlus, Users, Check, X, Loader2, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import UserPicker from '../components/UserPicker';
+import { fromCents, netBalances } from '../utils/balances';
 import { getCurrencySymbol } from '../utils/currency';
 
 export default function Groups() {
-  const { groups, users, createGroup, acceptGroupInvite, rejectGroupInvite, expenses, removeGroupMember, inviteToGroup, deleteGroup } = useData();
+  const { groups, users, createGroup, acceptGroupInvite, rejectGroupInvite, expenses } = useData();
   const { currentUser, userProfile } = useAuth();
   
+  const navigate = useNavigate();
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [managingGroupId, setManagingGroupId] = useState<string | null>(null);
-  const [groupToDelete, setGroupToDelete] = useState<{id: string, name: string} | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   
   const [createAddedUsers, setCreateAddedUsers] = useState<any[]>([]);
@@ -55,20 +56,11 @@ export default function Groups() {
     show: { opacity: 1, y: 0 }
   };
 
-  const getGroupBalance = (groupId: string) => {
-    let net = 0;
-    expenses.filter(e => e.groupId === groupId).forEach(exp => {
-      const mySplit = exp.splits[currentUser.uid];
-      if (mySplit) {
-        net += (mySplit.paid - mySplit.owed);
-      }
-    });
-    return net;
-  };
+  const getGroupBalance = (groupId: string) =>
+    fromCents(netBalances(expenses.filter(e => e.groupId === groupId))[currentUser.uid] || 0);
 
   const pendingGroups = groups.filter(g => g.pendingMembers?.includes(currentUser.uid));
   const activeGroups = groups.filter(g => g.members.includes(currentUser.uid));
-  const currentManagingGroup = groups.find(g => g.id === managingGroupId);
 
   const groupColors = ['from-indigo-50 to-indigo-100', 'from-violet-50 to-violet-100', 'from-sky-50 to-sky-100', 'from-amber-50 to-amber-100', 'from-rose-50 to-rose-100'];
   const groupIconColors = ['text-indigo-600', 'text-violet-600', 'text-sky-600', 'text-amber-600', 'text-rose-600'];
@@ -195,7 +187,7 @@ export default function Groups() {
             {activeGroups.map((group, index) => {
               const balance = getGroupBalance(group.id);
               return (
-                <motion.li variants={itemVariants} key={group.id} className="flex flex-col p-4 rounded-3xl glass card-hover relative group cursor-pointer" onClick={() => setManagingGroupId(group.id)}>
+                <motion.li variants={itemVariants} key={group.id} className="flex flex-col p-4 rounded-3xl glass card-hover relative group cursor-pointer" onClick={() => navigate(`/groups/${group.id}`)}>
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-4">
                       <div className="flex h-12 w-12 items-center justify-center rounded-[14px] gradient-brand text-white font-bold text-lg shadow-[var(--shadow-glow-brand)] shrink-0">
@@ -208,9 +200,9 @@ export default function Groups() {
                     </div>
                     <div className="text-right flex items-center gap-3">
                       <div>
-                        {balance > 0.01 ? (
+                        {balance > 0 ? (
                           <span className="font-bold text-[#076c65] text-base">+{currencySymbol}{balance.toFixed(2)}</span>
-                        ) : balance < -0.01 ? (
+                        ) : balance < 0 ? (
                           <span className="font-bold text-[#b53f3f] text-base">-{currencySymbol}{Math.abs(balance).toFixed(2)}</span>
                         ) : (
                           <span className="text-xs font-bold text-[#6e8581] uppercase tracking-widest">Even</span>

@@ -4,7 +4,7 @@ import clsx from 'clsx';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import { directChat, useChat } from '../context/ChatContext';
-import { centsWith, useBalances } from '../hooks/useBalances';
+import { useBalances } from '../hooks/useBalances';
 import { formatMoney } from '../utils/currency';
 import { knownPeople } from '../utils/people';
 import { Avatar, EmptyState, ListSkeleton, PageHeader, UnreadDot } from '../components/ui';
@@ -22,7 +22,7 @@ export default function People() {
   const people = knownPeople(me, groups, expenses, chatPartners)
     .map(uid => {
       const chatId = directChat(me, uid).id;
-      return { uid, last: lastMessages[chatId], unread: isUnread(chatId), cents: centsWith(balances, uid) };
+      return { uid, last: lastMessages[chatId], unread: isUnread(chatId), cents: balances.filter(b => b.userId === uid).reduce((sum, b) => sum + b.cents, 0) };
     })
     .sort((a, b) =>
       Number(b.unread) - Number(a.unread)

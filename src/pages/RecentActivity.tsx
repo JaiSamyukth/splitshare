@@ -4,6 +4,7 @@ import { format, isToday, isYesterday } from 'date-fns';
 import { Receipt, ArrowRightLeft, Utensils, Plane, Zap, Home, Film, ShoppingCart, Tag } from 'lucide-react';
 import clsx from 'clsx';
 import { motion, AnimatePresence } from 'motion/react';
+import { sharers } from '../utils/balances';
 import { getCurrencySymbol } from '../utils/currency';
 import AddExpenseModal from '../components/AddExpenseModal';
 import SettleUpModal from '../components/SettleUpModal';
@@ -148,7 +149,7 @@ export default function RecentActivity() {
                     const catText = isSettlement ? 'text-[#2a4542]' : cat.text;
 
                     const totalAmount = Object.values(exp.splits).reduce((sum, s: any) => sum + s.owed, 0) as number;
-                    const numPeople = Object.keys(exp.splits).length;
+                    const numPeople = sharers(exp).length;
 
                     const isEditable = !isSettlement 
                       ? (exp.creatorId === currentUser.uid || exp.payerId === currentUser.uid)
@@ -184,13 +185,13 @@ export default function RecentActivity() {
                           {myNet > 0 ? (
                             <>
                               <span className="font-bold text-[#076c65] text-base block mb-0.5">+{currencySymbol}{myNet.toFixed(2)}</span>
-                              <span className="text-[9px] text-[#798a83] block font-bold uppercase tracking-widest">Owed to you</span>
+                              <span className="text-[9px] text-[#798a83] block font-bold uppercase tracking-widest">{isSettlement ? 'You paid' : 'Owed to you'}</span>
                             </>
                           ) : myNet < 0 ? (
                             <>
-                              <span className="font-bold text-[#b53f3f] text-base block mb-0.5">{currencySymbol}{Math.abs(myNet).toFixed(2)}</span>
+                              <span className={clsx("font-bold text-base block mb-0.5", isSettlement ? "text-[#076c65]" : "text-[#b53f3f]")}>{currencySymbol}{Math.abs(myNet).toFixed(2)}</span>
                               {isSettlement ? (
-                                <span className="text-[9px] text-[#c76565] block font-bold uppercase tracking-widest">Settled</span>
+                                <span className="text-[9px] text-[#c76565] block font-bold uppercase tracking-widest">You received</span>
                               ) : (
                                 <span className="text-[9px] text-[#798a83] block font-bold uppercase tracking-widest">You owe</span>
                               )}
