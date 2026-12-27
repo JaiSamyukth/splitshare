@@ -9,10 +9,19 @@ service cloud.firestore {
     // Document ID: {userId}
     // Fields:
     //   - uid: string (required) - User's unique ID
-    //   - email: string (required) - User's email
     //   - displayName: string (required) - User's display name
+    //   - username: string (optional) - Unique handle others find them by.
+    //     Must match a usernames/{username} document owned by the same user.
+    //   - email: string (legacy) - Only on profiles made before usernames. The app
+    //     removes it at the next sign-in. Emails live in Firebase Auth, for sign-in only.
     //   - photoURL: string (optional) - User's profile picture URL
     //   - createdAt: timestamp (required) - Creation time
+    //
+    // Collection: usernames
+    // Document ID: {username}
+    // Fields:
+    //   - uid: string (required) - Who holds the username
+    //   - createdAt: timestamp (required) - When they claimed it
     //
     // Collection: groups
     // Document ID: {groupId}
@@ -66,11 +75,36 @@ service cloud.firestore {
       return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
     }
 
+    // Keep in step with USERNAME_PATTERN in src/utils/username.ts.
+    function isValidUsername(username) {
+      return username is string && username.matches("^[a-z][a-z0-9_]{2,19}$");
+    }
+
+    // The username on a profile after this write (or batch) commits.
+    function usernameAfter(userId) {
+      return getAfter(/databases/$(database)/documents/users/$(userId)).data.get('username', null);
+    }
+
+    // A profile may only carry a username that its owner holds once the write commits.
+    function holdsUsername(userId, data) {
+      return !('username' in data) ||
+             (isValidUsername(data.username) &&
+              getAfter(/databases/$(database)/documents/usernames/$(data.username)).data.uid == userId);
+    }
+
+    // A set username can be changed but not cleared, and changing it frees the old one.
+    function releasesOldUsername() {
+      return !('username' in resource.data) ||
+             ('username' in request.resource.data &&
+              (request.resource.data.username == resource.data.username ||
+               !existsAfter(/databases/$(database)/documents/usernames/$(resource.data.username))));
+    }
+
     function isValidUser(data) {
-      return hasRequiredFields(['uid', 'email', 'displayName', 'createdAt']) &&
-             hasOnlyAllowedFields(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'currency', 'language', 'upiId']) &&
+      return hasRequiredFields(['uid', 'displayName', 'createdAt']) &&
+             hasOnlyAllowedFields(['uid', 'email', 'username', 'displayName', 'photoURL', 'createdAt', 'currency', 'language', 'upiId']) &&
              data.uid is string && data.uid.size() > 0 && data.uid.size() < 100 &&
-             data.email is string && isValidEmail(data.email) && data.email.size() < 100 &&
+             (!('email' in data) || (data.email is string && isValidEmail(data.email) && data.email.size() < 100)) &&
              data.displayName is string && data.displayName.size() > 0 && data.displayName.size() < 100 &&
              (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() < 1000)) &&
              (!('currency' in data) || (data.currency is string && data.currency.size() == 3)) &&
@@ -120,18 +154,15 @@ service cloud.firestore {
     // ===============================================================
 
     match /users/{userId} {
-      // Users can only read their own profile to protect PII (email).
-      // For searching users by email, we allow reading if authenticated,
-      // but we accept the risk of email exposure for this specific clone app
-      // since we don't have a backend to securely search by email.
-      // Actually, to be secure, we should only allow read if isOwner.
-      // But how do we add friends? We can query users by email.
-      // If we only allow read if isOwner, we can't query by email!
-      // Let's allow read if authenticated. This is a known trade-off for a serverless clone.
+      // Any signed-in user can read profiles, to search by username and show names.
+      // So nothing private belongs here. Emails stay in Firebase Auth.
       allow read: if isAuthenticated();
-      allow create: if isOwner(userId) && isValidUser(request.resource.data) && uidUnchanged();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data) && uidUnchanged() &&
+                    holdsUsername(userId, request.resource.data);
       allow update: if isOwner(userId) && isValidUser(request.resource.data) && uidNotModified() &&
-                    request.resource.data.createdAt == resource.data.createdAt;
+                    request.resource.data.createdAt == resource.data.createdAt &&
+                    holdsUsername(userId, request.resource.data) &&
+                    releasesOldUsername();
       allow delete: if false;
 
       // When the user last opened each chat. Private to them.
@@ -140,6 +171,20 @@ service cloud.firestore {
         allow write: if isOwner(userId) && request.resource.data.keys().hasOnly(['at']) &&
                      request.resource.data.at == request.time;
       }
+    }
+
+    match /usernames/{username} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      // Claimed and released only together with the matching change to the owner's profile.
+      allow create: if isAuthenticated() && isValidUsername(username) &&
+                    request.resource.data.keys().hasOnly(['uid', 'createdAt']) &&
+                    request.resource.data.uid == request.auth.uid &&
+                    request.resource.data.createdAt == request.time &&
+                    usernameAfter(request.auth.uid) == username;
+      allow update: if false;
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid &&
+                    usernameAfter(request.auth.uid) != username;
     }
 
     match /groups/{groupId} {

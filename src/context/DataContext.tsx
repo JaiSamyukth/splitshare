@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, updateDoc, deleteDoc, getDoc, getDocs } from 'firebase/firestore';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, updateDoc, deleteDoc, getDoc, getDocs, orderBy, limit } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from './AuthContext';
 import { Expense, Group, User } from '../types';
+import { normalizeUsername } from '../utils/username';
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrorHandler';
 
 interface DataContextType {
@@ -15,7 +16,10 @@ interface DataContextType {
   editExpense: (id: string, expense: Partial<Omit<Expense, 'id' | 'createdAt'>>) => Promise<void>;
   deleteExpense: (id: string) => Promise<void>;
   createGroup: (name: string, memberIds: string[]) => Promise<void>;
-  getUserByEmail: (email: string) => Promise<User | null>;
+  /** Up to 6 other people whose username starts with the text. Throws if the search fails. */
+  searchUsersByUsername: (text: string) => Promise<User[]>;
+  /** The person with exactly this username, or null. Throws if the lookup fails. */
+  getUserByUsername: (username: string) => Promise<User | null>;
   acceptGroupInvite: (groupId: string) => Promise<void>;
   rejectGroupInvite: (groupId: string) => Promise<void>;
   removeGroupMember: (groupId: string, memberId: string) => Promise<void>;
@@ -30,10 +34,16 @@ interface DataContextType {
 const DataContext = createContext<DataContextType | undefined>(undefined);
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
-  const { currentUser } = useAuth();
+  const { currentUser, userProfile } = useAuth();
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
-  const [users, setUsers] = useState<Record<string, User>>({});
+  const [fetchedUsers, setUsers] = useState<Record<string, User>>({});
+
+  // Fetched profiles aren't refreshed, so take the signed-in user's from where they edit it.
+  const users = useMemo(
+    () => (userProfile ? { ...fetchedUsers, [userProfile.uid]: userProfile } : fetchedUsers),
+    [fetchedUsers, userProfile],
+  );
 
   const [expensesLoaded, setExpensesLoaded] = useState(false);
   const [groupsLoaded, setGroupsLoaded] = useState(false);
@@ -110,7 +120,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       });
       expenses.forEach(e => e.participants.forEach(u => userIds.add(u)));
 
-      const newUsers = { ...users };
+      const newUsers = { ...fetchedUsers };
       let updated = false;
 
       for (const uid of userIds) {
@@ -168,17 +178,25 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const getUserByEmail = async (email: string): Promise<User | null> => {
-    try {
-      const q = query(collection(db, 'users'), where('email', '==', email));
-      const snap = await getDocs(q);
-      if (snap.empty) return null;
-      return snap.docs[0].data() as User;
-    } catch (error) {
-      console.error(error);
-      return null;
-    }
-  };
+  const uid = currentUser?.uid;
+  const searchUsersByUsername = useCallback(async (text: string): Promise<User[]> => {
+    const prefix = normalizeUsername(text);
+    if (!prefix) return [];
+    const maxResults = 6;
+    const snap = await getDocs(query(
+      collection(db, 'users'),
+      where('username', '>=', prefix),
+      where('username', '<', prefix + '\uf8ff'),
+      orderBy('username'),
+      limit(maxResults + 1), // One spare, because the signed-in user is dropped below.
+    ));
+    return snap.docs.map(d => d.data() as User).filter(u => u.uid !== uid).slice(0, maxResults);
+  }, [uid]);
+
+  const getUserByUsername = useCallback(async (username: string): Promise<User | null> => {
+    const snap = await getDocs(query(collection(db, 'users'), where('username', '==', normalizeUsername(username)), limit(1)));
+    return snap.empty ? null : snap.docs[0].data() as User;
+  }, []);
 
   const createGroup = async (name: string, memberIds: string[]) => {
     if (!currentUser) return;
@@ -308,7 +326,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     <DataContext.Provider value={{ 
       loading: !expensesLoaded || !groupsLoaded,
       expenses, groups, users, 
-      addExpense, editExpense, deleteExpense, getUserByEmail,
+      addExpense, editExpense, deleteExpense, searchUsersByUsername, getUserByUsername,
       createGroup, acceptGroupInvite, rejectGroupInvite,
       removeGroupMember, inviteToGroup, deleteGroup,
       renameGroup, transferGroup, loadUsers

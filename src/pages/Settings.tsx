@@ -3,6 +3,8 @@ import { useAuth } from '../context/AuthContext';
 import { motion } from 'motion/react';
 import { Settings as SettingsIcon, User, Globe, DollarSign, Save, CheckCircle2 } from 'lucide-react';
 import { currencies } from '../utils/currency';
+import UsernameField from '../components/UsernameField';
+import { getUsernameProblem, UsernameTakenError } from '../utils/username';
 
 const languages = [
   { code: 'en', name: 'English' },
@@ -14,8 +16,9 @@ const languages = [
 ];
 
 export default function Settings() {
-  const { userProfile, updateUserProfile, logout } = useAuth();
+  const { currentUser, userProfile, updateUserProfile, claimUsername, logout } = useAuth();
   const [displayName, setDisplayName] = useState(userProfile?.displayName || '');
+  const [username, setUsername] = useState(userProfile?.username || '');
   const [upiId, setUpiId] = useState(userProfile?.upiId || '');
   const [currency, setCurrency] = useState(userProfile?.currency || 'USD');
   const [language, setLanguage] = useState(userProfile?.language || 'en');
@@ -24,10 +27,12 @@ export default function Settings() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (getUsernameProblem(username)) return;
     setIsSaving(true);
     setSaveMessage('');
     
     try {
+      if (username !== userProfile?.username) await claimUsername(username);
       await updateUserProfile({
         displayName,
         upiId,
@@ -38,7 +43,7 @@ export default function Settings() {
       setTimeout(() => setSaveMessage(''), 3000);
     } catch (error) {
       console.error('Failed to save settings', error);
-      setSaveMessage('Failed to save settings.');
+      setSaveMessage(error instanceof UsernameTakenError ? `Failed to save: ${error.message}` : 'Failed to save settings.');
     } finally {
       setIsSaving(false);
     }
@@ -72,7 +77,7 @@ export default function Settings() {
           )}
           <div>
             <h2 className="text-xl sm:text-2xl font-bold text-slate-900">{userProfile?.displayName}</h2>
-            <p className="text-sm text-slate-500 mt-0.5">{userProfile?.email}</p>
+            <p className="text-sm text-slate-500 mt-0.5">@{userProfile?.username}</p>
           </div>
         </div>
 
@@ -100,16 +105,22 @@ export default function Settings() {
                 />
               </div>
               <div>
+                <label htmlFor="settings-username" className="block text-xs sm:text-sm font-medium text-slate-600 mb-1.5 sm:mb-2">
+                  Username
+                </label>
+                <UsernameField id="settings-username" value={username} onChange={setUsername} />
+              </div>
+              <div>
                 <label className="block text-xs sm:text-sm font-medium text-slate-600 mb-1.5 sm:mb-2">
                   Email Address
                 </label>
                 <input
                   type="email"
-                  value={userProfile?.email || ''}
+                  value={currentUser?.email || ''}
                   disabled
                   className="w-full rounded-xl border border-slate-100 bg-slate-50/50 p-2.5 sm:p-3 text-sm text-slate-400 cursor-not-allowed"
                 />
-                <p className="mt-1 text-[10px] sm:text-xs text-slate-400">Email cannot be changed.</p>
+                <p className="mt-1 text-[10px] sm:text-xs text-slate-400">Only used to sign in. Other people can't see it.</p>
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs sm:text-sm font-medium text-slate-600 mb-1.5 sm:mb-2">

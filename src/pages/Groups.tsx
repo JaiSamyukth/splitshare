@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
-import { FolderPlus, Users, Check, X, Settings, UserPlus, UserMinus, AlertTriangle, Loader2, ChevronRight } from 'lucide-react';
+import { FolderPlus, Users, Check, X, Settings, UserMinus, AlertTriangle, Loader2, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import UserPicker from '../components/UserPicker';
 import { getCurrencySymbol } from '../utils/currency';
 
 export default function Groups() {
-  const { groups, users, createGroup, acceptGroupInvite, rejectGroupInvite, expenses, removeGroupMember, inviteToGroup, deleteGroup, getUserByEmail } = useData();
+  const { groups, users, createGroup, acceptGroupInvite, rejectGroupInvite, expenses, removeGroupMember, inviteToGroup, deleteGroup } = useData();
   const { currentUser, userProfile } = useAuth();
   
   const [name, setName] = useState('');
@@ -17,9 +18,7 @@ export default function Groups() {
   const [groupToDelete, setGroupToDelete] = useState<{id: string, name: string} | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   
-  const [createEmail, setCreateEmail] = useState('');
   const [createAddedUsers, setCreateAddedUsers] = useState<any[]>([]);
-  const [inviteEmail, setInviteEmail] = useState('');
 
   if (!currentUser) return null;
 
@@ -39,7 +38,6 @@ export default function Groups() {
       setSuccess('Group created successfully!');
       setName('');
       setCreateAddedUsers([]);
-      setCreateEmail('');
     } catch (err: any) {
       setError(err.message || 'Failed to create group.');
     } finally {
@@ -139,40 +137,12 @@ export default function Groups() {
                   />
                 </div>
                 <div>
-                  <div className="flex gap-2 mb-3">
-                    <input
-                      type="email"
-                      placeholder="Add member by email..."
-                      value={createEmail}
-                      onChange={(e) => setCreateEmail(e.target.value)}
+                  <div className="mb-3">
+                    <UserPicker
                       disabled={isSubmitting}
-                      className="flex-1 rounded-2xl bg-white px-5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)] border border-slate-200 transition-all"
+                      onPick={(user) => setCreateAddedUsers(prev => [...prev, user])}
+                      blockedReason={(user) => createAddedUsers.some(u => u.uid === user.uid) ? 'Added' : null}
                     />
-                    <button
-                      type="button"
-                      disabled={isSubmitting || !createEmail}
-                      onClick={async () => {
-                        setIsSubmitting(true);
-                        setError('');
-                        const u = await getUserByEmail(createEmail.trim().toLowerCase());
-                        if (u) {
-                           if (u.uid === currentUser.uid) {
-                             setError("You're automatically in the group.");
-                           } else if (createAddedUsers.find(x => x.uid === u.uid)) {
-                             setError("User already added.");
-                           } else {
-                             setCreateAddedUsers([...createAddedUsers, u]);
-                             setCreateEmail('');
-                           }
-                        } else {
-                           setError("User not found.");
-                        }
-                        setIsSubmitting(false);
-                      }}
-                      className="rounded-2xl bg-emerald-100 text-emerald-700 px-5 py-3 font-semibold hover:bg-emerald-200 transition-colors disabled:opacity-50 active-bounce"
-                    >
-                      Add
-                    </button>
                   </div>
                   <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
                     {createAddedUsers.map(u => (
@@ -181,7 +151,7 @@ export default function Groups() {
                            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-200 text-xs font-bold text-slate-600 overflow-hidden shrink-0">
                              {u.photoURL ? <img src={u.photoURL} referrerPolicy="no-referrer" className="h-full w-full object-cover" /> : u.displayName?.[0]?.toUpperCase()}
                            </div>
-                           <span className="text-sm font-medium text-slate-700">{u.displayName}</span>
+                           <span className="text-sm font-medium text-slate-700">{u.displayName} <span className="font-normal text-slate-500">@{u.username}</span></span>
                          </div>
                          <button type="button" onClick={() => setCreateAddedUsers(prev => prev.filter(x => x.uid !== u.uid))} className="text-rose-500 hover:bg-rose-50 p-1.5 rounded-lg"><X className="h-4 w-4" /></button>
                       </div>

@@ -1,7 +1,8 @@
 export interface User {
   uid: string;
-  email: string;
   displayName: string;
+  /** Lowercase, without the @. Missing until they first sign in after usernames were added. */
+  username?: string;
   photoURL?: string;
   createdAt: any;
   currency?: string;
