@@ -6,7 +6,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "description": "The unique identifier of the user." },
-        "email": { "type": "string", "format": "email", "description": "The user's email address." },
+        "username": { "type": "string", "description": "The user's unique handle, held in /usernames." },
         "displayName": { "type": "string", "description": "The user's display name." },
         "photoURL": { "type": "string", "description": "The URL of the user's profile picture." },
         "createdAt": { "type": "string", "format": "date-time", "description": "When the user was created." },
@@ -14,7 +14,17 @@
         "language": { "type": "string", "description": "The user's preferred language code." },
         "upiId": { "type": "string", "description": "The user's UPI ID." }
       },
-      "required": ["uid", "email", "displayName", "createdAt"]
+      "required": ["uid", "displayName", "createdAt"]
+    },
+    "Username": {
+      "title": "Username",
+      "description": "Reserves a username for one user. The document ID is the username.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "The UID of the user who holds the username." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "When the username was claimed." }
+      },
+      "required": ["uid", "createdAt"]
     },
     "Group": {
       "title": "Group",
@@ -66,6 +76,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/User" },
       "description": "Stores user profiles."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/Username" },
+      "description": "Keeps usernames unique."
     },
     "/groups/{groupId}": {
       "schema": { "$ref": "#/entities/Group" },
