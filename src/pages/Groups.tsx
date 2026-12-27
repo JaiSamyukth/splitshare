@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
-import { FolderPlus, Users, Check, X, Settings, UserPlus, UserMinus, AlertTriangle, Loader2, ChevronRight } from 'lucide-react';
+import { FolderPlus, Users, Check, X, Settings, UserMinus, AlertTriangle, Loader2, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import UserPicker from '../components/UserPicker';
 import { getCurrencySymbol } from '../utils/currency';
 
 export default function Groups() {
-  const { groups, users, createGroup, acceptGroupInvite, rejectGroupInvite, expenses, removeGroupMember, inviteToGroup, deleteGroup, getUserByEmail } = useData();
+  const { groups, users, createGroup, acceptGroupInvite, rejectGroupInvite, expenses, removeGroupMember, inviteToGroup, deleteGroup } = useData();
   const { currentUser, userProfile } = useAuth();
   
   const [name, setName] = useState('');
@@ -17,9 +18,7 @@ export default function Groups() {
   const [groupToDelete, setGroupToDelete] = useState<{id: string, name: string} | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   
-  const [createEmail, setCreateEmail] = useState('');
   const [createAddedUsers, setCreateAddedUsers] = useState<any[]>([]);
-  const [inviteEmail, setInviteEmail] = useState('');
 
   if (!currentUser) return null;
 
@@ -39,7 +38,6 @@ export default function Groups() {
       setSuccess('Group created successfully!');
       setName('');
       setCreateAddedUsers([]);
-      setCreateEmail('');
     } catch (err: any) {
       setError(err.message || 'Failed to create group.');
     } finally {
@@ -139,40 +137,12 @@ export default function Groups() {
                   />
                 </div>
                 <div>
-                  <div className="flex gap-2 mb-3">
-                    <input
-                      type="email"
-                      placeholder="Add member by email..."
-                      value={createEmail}
-                      onChange={(e) => setCreateEmail(e.target.value)}
+                  <div className="mb-3">
+                    <UserPicker
                       disabled={isSubmitting}
-                      className="flex-1 rounded-2xl bg-white px-5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)] border border-slate-200 transition-all"
+                      onPick={(user) => setCreateAddedUsers(prev => [...prev, user])}
+                      blockedReason={(user) => createAddedUsers.some(u => u.uid === user.uid) ? 'Added' : null}
                     />
-                    <button
-                      type="button"
-                      disabled={isSubmitting || !createEmail}
-                      onClick={async () => {
-                        setIsSubmitting(true);
-                        setError('');
-                        const u = await getUserByEmail(createEmail.trim().toLowerCase());
-                        if (u) {
-                           if (u.uid === currentUser.uid) {
-                             setError("You're automatically in the group.");
-                           } else if (createAddedUsers.find(x => x.uid === u.uid)) {
-                             setError("User already added.");
-                           } else {
-                             setCreateAddedUsers([...createAddedUsers, u]);
-                             setCreateEmail('');
-                           }
-                        } else {
-                           setError("User not found.");
-                        }
-                        setIsSubmitting(false);
-                      }}
-                      className="rounded-2xl bg-emerald-100 text-emerald-700 px-5 py-3 font-semibold hover:bg-emerald-200 transition-colors disabled:opacity-50 active-bounce"
-                    >
-                      Add
-                    </button>
                   </div>
                   <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
                     {createAddedUsers.map(u => (
@@ -181,7 +151,7 @@ export default function Groups() {
                            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-200 text-xs font-bold text-slate-600 overflow-hidden shrink-0">
                              {u.photoURL ? <img src={u.photoURL} referrerPolicy="no-referrer" className="h-full w-full object-cover" /> : u.displayName?.[0]?.toUpperCase()}
                            </div>
-                           <span className="text-sm font-medium text-slate-700">{u.displayName}</span>
+                           <span className="text-sm font-medium text-slate-700">{u.displayName} <span className="font-normal text-slate-500">@{u.username}</span></span>
                          </div>
                          <button type="button" onClick={() => setCreateAddedUsers(prev => prev.filter(x => x.uid !== u.uid))} className="text-rose-500 hover:bg-rose-50 p-1.5 rounded-lg"><X className="h-4 w-4" /></button>
                       </div>
@@ -296,45 +266,16 @@ export default function Groups() {
             </div>
 
             <div className="overflow-y-auto pr-2 space-y-6">
-              {/* Invite via Email */}
+              {/* Invite by username */}
               <div>
-                <h4 className="text-sm font-semibold text-slate-900 mb-3">Invite via Email</h4>
-                <div className="flex flex-col gap-2">
-                  <div className="flex gap-2">
-                    <input
-                      type="email"
-                      placeholder="Friend's email address..."
-                      value={inviteEmail}
-                      onChange={(e) => setInviteEmail(e.target.value)}
-                      disabled={isSubmitting}
-                      className="flex-1 rounded-xl border border-slate-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                    />
-                    <button
-                      onClick={async () => {
-                        if (!inviteEmail) return;
-                        setIsSubmitting(true);
-                        const u = await getUserByEmail(inviteEmail.trim().toLowerCase());
-                        if (u) {
-                          if (currentManagingGroup.members.includes(u.uid) || currentManagingGroup.pendingMembers?.includes(u.uid)) {
-                            alert("User is already in the group or invited.");
-                          } else {
-                            await inviteToGroup(currentManagingGroup.id, [u.uid]);
-                            setInviteEmail('');
-                            alert("User invited!");
-                          }
-                        } else {
-                          alert("User not found with that email.");
-                        }
-                        setIsSubmitting(false);
-                      }}
-                      disabled={isSubmitting || !inviteEmail}
-                      className="flex items-center justify-center gap-2 rounded-xl bg-emerald-50 text-emerald-700 px-4 py-2.5 text-sm font-semibold hover:bg-emerald-100 transition-colors disabled:opacity-40"
-                    >
-                      <UserPlus className="h-4 w-4" />
-                      Add
-                    </button>
-                  </div>
-                </div>
+                <h4 className="text-sm font-semibold text-slate-900 mb-3">Invite someone</h4>
+                <UserPicker
+                  onPick={(user) => inviteToGroup(currentManagingGroup.id, [user.uid])}
+                  blockedReason={(user) =>
+                    currentManagingGroup.members.includes(user.uid) ? 'In the group'
+                      : currentManagingGroup.pendingMembers?.includes(user.uid) ? 'Invited'
+                      : null}
+                />
               </div>
 
               {/* Current Members */}

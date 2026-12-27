@@ -1,10 +1,11 @@
 import React, { useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DataProvider } from './context/DataContext';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
 import Login from './pages/Login';
+import ChooseUsername from './pages/ChooseUsername';
 import Groups from './pages/Groups';
 import RecentActivity from './pages/RecentActivity';
 import Settings from './pages/Settings';
@@ -15,10 +16,22 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { Capacitor } from '@capacitor/core';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { currentUser, loading } = useAuth();
+  const { currentUser, userProfile, loading, profileFailed, retryProfile, logout } = useAuth();
+  const location = useLocation();
 
   if (loading) return <div className="flex h-screen items-center justify-center">Loading...</div>;
-  if (!currentUser) return <Navigate to="/login" />;
+  if (!currentUser) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  if (profileFailed || !userProfile) {
+    return (
+      <main className="flex h-screen flex-col items-center justify-center gap-3 px-8 text-center">
+        <h1 className="text-xl font-bold text-[#1a2d2a]">We couldn't load your account</h1>
+        <p className="max-w-sm text-sm text-[#6e8581]">You're signed in, but your profile didn't load. Check your connection and try again.</p>
+        <button onClick={retryProfile} className="mt-2 rounded-xl gradient-brand px-6 py-3 text-sm font-semibold text-white active-bounce">Try again</button>
+        <button onClick={logout} className="py-2 text-sm font-medium text-slate-500 hover:text-slate-700">Sign out</button>
+      </main>
+    );
+  }
+  if (!userProfile.username) return <ChooseUsername />;
 
   return <>{children}</>;
 }

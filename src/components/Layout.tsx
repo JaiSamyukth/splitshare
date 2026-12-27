@@ -72,7 +72,7 @@ export default function Layout() {
               )}
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-semibold text-slate-900 truncate">{userProfile?.displayName}</p>
-                <p className="text-xs text-slate-400 truncate">{userProfile?.email}</p>
+                <p className="text-xs text-slate-400 truncate">@{userProfile?.username}</p>
               </div>
             </div>
             <button
