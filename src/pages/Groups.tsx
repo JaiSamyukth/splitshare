@@ -4,6 +4,8 @@ import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import { FolderPlus, Users, Check, X, Loader2, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { useChat } from '../context/ChatContext';
+import { UnreadDot } from '../components/ui';
 import UserPicker from '../components/UserPicker';
 import { fromCents, netBalances } from '../utils/balances';
 import { getCurrencySymbol } from '../utils/currency';
@@ -13,6 +15,7 @@ export default function Groups() {
   const { currentUser, userProfile } = useAuth();
   
   const navigate = useNavigate();
+  const { isUnread } = useChat();
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -194,7 +197,7 @@ export default function Groups() {
                         {group.name.substring(0, 1).toUpperCase()}
                       </div>
                       <div>
-                        <p className="text-base font-bold text-[#1a2d2a] mb-0.5">{group.name}</p>
+                        <p className="text-base font-bold text-[#1a2d2a] mb-0.5">{group.name} {isUnread(group.id) && <UnreadDot />}</p>
                         <p className="text-xs text-[#6e8581]">{group.members.length} members • {balance === 0 ? 'Settled up' : 'Active'}</p>
                       </div>
                     </div>

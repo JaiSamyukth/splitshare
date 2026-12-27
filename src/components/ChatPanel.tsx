@@ -97,7 +97,7 @@ export default function ChatPanel({ chat, expenses, draft = '' }: { chat: ChatRe
   };
 
   return (
-    <div className="flex h-[calc(100dvh-25rem)] min-h-80 flex-col overflow-hidden card">
+    <div className="flex h-[calc(100dvh-19.5rem)] min-h-80 flex-col overflow-hidden card">
       <div ref={listRef} className="flex-1 space-y-2 overflow-y-auto p-4">
         {messages === null && <Loader2 className="mx-auto mt-8 h-5 w-5 animate-spin text-slate-400" />}
         {hasEarlier && (

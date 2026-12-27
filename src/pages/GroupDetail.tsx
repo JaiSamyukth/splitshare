@@ -41,7 +41,7 @@ export default function GroupDetail() {
   }
 
   const tab = (params.get('tab') || 'expenses') as Tab;
-  const expenses = groupLedgers[group.id] || [];
+  const expenses = [...(groupLedgers[group.id] || [])].sort((a, b) => b.date?.toMillis() - a.date?.toMillis());
   const cents = balances.filter(b => b.groupId === group.id).reduce((sum, b) => sum + b.cents, 0);
   const amount = formatMoney(cents / 100, userProfile?.currency);
 
