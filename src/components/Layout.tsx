@@ -1,25 +1,30 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, Outlet, NavLink, useLocation } from 'react-router-dom';
-import { Home, Clock, Users, Plus, Settings } from 'lucide-react';
+import { Home, Clock, MessageCircle, Users, Plus, Settings } from 'lucide-react';
 import clsx from 'clsx';
 import { motion } from 'motion/react';
 import { useAuth } from '../context/AuthContext';
 import AddExpenseModal from './AddExpenseModal';
-import { Avatar } from './ui';
+import { useData } from '../context/DataContext';
+import { directChat, useChat } from '../context/ChatContext';
+import { Avatar, UnreadDot } from './ui';
 
 // The phone tab bar fits four of these around the Add button.
 // Settings is also reachable from the avatar in the phone header, so it is the one to drop.
 const navLinks = [
   { to: '/dashboard', icon: Home, label: 'Home', onPhone: true },
   { to: '/groups', icon: Users, label: 'Groups', onPhone: true },
+  { to: '/people', icon: MessageCircle, label: 'People', onPhone: true },
   { to: '/recent', icon: Clock, label: 'Activity', onPhone: true },
-  { to: '/settings', icon: Settings, label: 'Settings', onPhone: true },
+  { to: '/settings', icon: Settings, label: 'Settings', onPhone: false },
 ];
 
 const phoneLinks = navLinks.filter(link => link.onPhone);
 
 export default function Layout() {
-  const { userProfile } = useAuth();
+  const { currentUser, userProfile } = useAuth();
+  const { groups } = useData();
+  const { chatPartners, isUnread } = useChat();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const { pathname } = useLocation();
   const scroller = useRef<HTMLDivElement>(null);
@@ -32,6 +37,10 @@ export default function Layout() {
   const isActive = (to: string) =>
     pathname === to || pathname.startsWith(`${to}/`) || (to === '/recent' && pathname === '/analytics');
 
+  const hasUnread = (to: string) =>
+    to === '/groups' ? groups.some(g => isUnread(g.id))
+      : to === '/people' && !!currentUser && chatPartners.some(id => isUnread(directChat(currentUser.uid, id).id));
+
   const phoneTab = (link: typeof navLinks[number]) => (
     <NavLink
       key={link.to}
@@ -41,7 +50,10 @@ export default function Layout() {
         isActive(link.to) ? 'text-[var(--color-brand)]' : 'text-slate-500'
       )}
     >
-      <link.icon className="h-5 w-5" strokeWidth={isActive(link.to) ? 2.5 : 2} />
+      <span className="relative">
+        <link.icon className="h-5 w-5" strokeWidth={isActive(link.to) ? 2.5 : 2} />
+        {hasUnread(link.to) && <UnreadDot className="absolute -right-1.5 -top-0.5" />}
+      </span>
       {link.label}
     </NavLink>
   );
@@ -76,6 +88,7 @@ export default function Layout() {
             >
               <link.icon className="h-[18px] w-[18px]" />
               {link.label}
+              {hasUnread(link.to) && <UnreadDot className="ml-auto" />}
             </NavLink>
           ))}
         </nav>

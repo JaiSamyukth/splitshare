@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, updateDoc, deleteDoc, getDocs } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, updateDoc, deleteDoc, getDoc, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from './AuthContext';
 import { Expense, Group, User } from '../types';
@@ -21,6 +21,10 @@ interface DataContextType {
   removeGroupMember: (groupId: string, memberId: string) => Promise<void>;
   inviteToGroup: (groupId: string, memberIds: string[]) => Promise<void>;
   deleteGroup: (groupId: string) => Promise<void>;
+  renameGroup: (groupId: string, name: string) => Promise<void>;
+  transferGroup: (groupId: string, ownerId: string) => Promise<void>;
+  /** Fetches profiles that are not loaded yet, for people outside the user's groups and expenses. */
+  loadUsers: (ids: string[]) => Promise<void>;
 }
 
 const DataContext = createContext<DataContextType | undefined>(undefined);
@@ -127,7 +131,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (updated) {
-        setUsers(newUsers);
+        setUsers(prev => ({ ...prev, ...newUsers }));
       }
     };
 
@@ -275,13 +279,39 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const updateGroup = async (groupId: string, data: Partial<Group>) => {
+    try {
+      await updateDoc(doc(db, 'groups', groupId), data);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `groups/${groupId}`);
+      throw error;
+    }
+  };
+
+  const renameGroup = (groupId: string, name: string) => updateGroup(groupId, { name });
+  const transferGroup = (groupId: string, ownerId: string) => updateGroup(groupId, { createdBy: ownerId });
+
+  const loadUsers = async (ids: string[]) => {
+    const found: Record<string, User> = {};
+    await Promise.all(ids.filter(id => !users[id]).map(async id => {
+      try {
+        const snap = await getDoc(doc(db, 'users', id));
+        if (snap.exists()) found[id] = snap.data() as User;
+      } catch (error) {
+        console.error(`Could not load user ${id}`, error);
+      }
+    }));
+    if (Object.keys(found).length > 0) setUsers(prev => ({ ...prev, ...found }));
+  };
+
   return (
     <DataContext.Provider value={{ 
       loading: !expensesLoaded || !groupsLoaded,
       expenses, groups, users, 
       addExpense, editExpense, deleteExpense, getUserByEmail,
       createGroup, acceptGroupInvite, rejectGroupInvite,
-      removeGroupMember, inviteToGroup, deleteGroup
+      removeGroupMember, inviteToGroup, deleteGroup,
+      renameGroup, transferGroup, loadUsers
     }}>
       {children}
     </DataContext.Provider>

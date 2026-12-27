@@ -35,3 +35,15 @@ export interface Expense {
   notes?: string;
   receiptUrl?: string;
 }
+
+export interface Message {
+  id: string;
+  senderId: string;
+  text: string;
+  createdAt: any;
+}
+
+export interface ChatRef {
+  kind: 'group' | 'direct';
+  id: string;
+}

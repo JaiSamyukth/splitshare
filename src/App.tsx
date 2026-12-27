@@ -2,10 +2,14 @@ import React, { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DataProvider } from './context/DataContext';
+import { ChatProvider } from './context/ChatContext';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
 import Login from './pages/Login';
 import Groups from './pages/Groups';
+import GroupDetail from './pages/GroupDetail';
+import People from './pages/People';
+import PersonDetail from './pages/PersonDetail';
 import RecentActivity from './pages/RecentActivity';
 import Settings from './pages/Settings';
 import Privacy from './pages/Privacy';
@@ -37,6 +41,7 @@ export default function App() {
   return (
     <AuthProvider>
       <DataProvider>
+        <ChatProvider>
         <Router>
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
@@ -48,11 +53,15 @@ export default function App() {
               <Route path="/recent" element={<RecentActivity />} />
               <Route path="/groups" element={<Groups />} />
               <Route path="/analytics" element={<RecentActivity />} />
+              <Route path="/groups/:groupId" element={<GroupDetail />} />
+              <Route path="/people" element={<People />} />
+              <Route path="/people/:uid" element={<PersonDetail />} />
               <Route path="/settings" element={<Settings />} />
             </Route>
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </Router>
+        </ChatProvider>
       </DataProvider>
     </AuthProvider>
   );
