@@ -5,65 +5,27 @@ import { ArrowUpRight, ArrowDownLeft, Wallet, CheckCircle2, TrendingUp } from 'l
 import clsx from 'clsx';
 import SettleUpModal from '../components/SettleUpModal';
 import { motion } from 'motion/react';
+import UnlinkedPayments from '../components/UnlinkedPayments';
+import { useBalances } from '../hooks/useBalances';
+import { formatCents, fromCents } from '../utils/balances';
 import { getCurrencySymbol } from '../utils/currency';
 
 export default function Dashboard() {
-  const { expenses, users, groups } = useData();
+  const { users, groups } = useData();
   const { currentUser, userProfile } = useAuth();
   const [isSettleModalOpen, setIsSettleModalOpen] = useState(false);
-  const [settlePrefill, setSettlePrefill] = useState<{userId: string, amount: number} | null>(null);
-  const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
+  const [settlePrefill, setSettlePrefill] = useState<{userId: string, amount: number, groupId: string | null} | null>(null);
+
+  const balances = useBalances();
 
   if (!currentUser) return null;
 
-  const activeGroups = groups.filter(g => g.members.includes(currentUser.uid));
-
-  const filteredExpenses = selectedGroupId === 'all' 
-    ? expenses 
-    : expenses.filter(e => e.groupId === selectedGroupId);
-
-  let totalOwedToMe = 0;
-  let totalIOwe = 0;
-
-  const balances: Record<string, number> = {};
-
-  filteredExpenses.forEach(exp => {
-    const mySplit = exp.splits[currentUser.uid];
-    if (!mySplit) return;
-
-    const myNet = mySplit.paid - mySplit.owed;
-    if (myNet === 0) return;
-
-    const others = Object.entries(exp.splits).filter(([uid]) => uid !== currentUser.uid) as [string, { paid: number; owed: number }][];
-    
-    if (others.length === 1) {
-      const [otherId] = others[0];
-      balances[otherId] = (balances[otherId] || 0) + myNet;
-    } else {
-      const totalPositive = Object.values(exp.splits).reduce((sum: number, s: any) => sum + Math.max(0, s.paid - s.owed), 0) as number;
-      
-      others.forEach(([otherId, otherSplit]) => {
-        const otherNet = otherSplit.paid - otherSplit.owed;
-        if (myNet > 0 && otherNet < 0) {
-          const proportion = myNet / totalPositive;
-          balances[otherId] = (balances[otherId] || 0) + (Math.abs(otherNet) * proportion);
-        } else if (myNet < 0 && otherNet > 0) {
-          const proportion = otherNet / totalPositive;
-          balances[otherId] = (balances[otherId] || 0) - (Math.abs(myNet) * proportion);
-        }
-      });
-    }
-  });
-
-  let totalNetBalance = 0;
-  Object.values(balances).forEach(bal => {
-    totalNetBalance += bal;
-    if (bal > 0.01) totalOwedToMe += bal;
-    if (bal < -0.01) totalIOwe += Math.abs(bal);
-  });
-
-  const youOweList = Object.entries(balances).filter(([_, bal]) => bal < -0.01);
-  const youAreOwedList = Object.entries(balances).filter(([_, bal]) => bal > 0.01);
+  const youOweList = balances.filter(b => b.cents < 0);
+  const youAreOwedList = balances.filter(b => b.cents > 0);
+  const totalIOwe = -youOweList.reduce((total, b) => total + b.cents, 0);
+  const totalOwedToMe = youAreOwedList.reduce((total, b) => total + b.cents, 0);
+  const totalNetBalance = totalOwedToMe - totalIOwe;
+  const groupName = (groupId: string | null) => groups.find(g => g.id === groupId)?.name || 'No group';
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -95,9 +57,9 @@ export default function Dashboard() {
         <h2 className="text-xs font-bold uppercase tracking-widest text-[#5a716f] mb-1">Total Net Balance</h2>
         <p className={clsx(
           "text-4xl sm:text-5xl font-bold tracking-tight mb-2",
-          totalNetBalance > 0.01 ? "text-[#066c62]" : totalNetBalance < -0.01 ? "text-rose-600" : "text-[#044d4b]"
+          totalNetBalance > 0 ? "text-[#066c62]" : totalNetBalance < 0 ? "text-rose-600" : "text-[#044d4b]"
         )}>
-          {currencySymbol}{Math.abs(totalNetBalance).toFixed(2)}
+          {currencySymbol}{formatCents(totalNetBalance)}
         </p>
         <div className="flex items-center gap-2 text-sm text-[#486360] mb-6">
           <TrendingUp className="h-4 w-4" />
@@ -115,6 +77,8 @@ export default function Dashboard() {
         </button>
       </motion.div>
 
+      <UnlinkedPayments />
+
       {/* Owed / Owe Cards */}
       <div className="grid gap-4">
         {/* You Are Owed */}
@@ -127,7 +91,7 @@ export default function Dashboard() {
           </div>
           <h2 className="text-sm font-medium text-[#486b55] mb-1">You are owed</h2>
           <p className="text-3xl font-bold text-[#355140] tracking-tight">
-            {currencySymbol}{totalOwedToMe.toFixed(2)}
+            {currencySymbol}{formatCents(totalOwedToMe)}
           </p>
         </motion.div>
 
@@ -141,7 +105,7 @@ export default function Dashboard() {
           </div>
           <h2 className="text-sm font-medium text-rose-700/80 mb-1">You owe</h2>
           <p className="text-3xl font-bold text-rose-700 tracking-tight">
-            {currencySymbol}{totalIOwe.toFixed(2)}
+            {currencySymbol}{formatCents(totalIOwe)}
           </p>
         </motion.div>
       </div>
@@ -158,8 +122,8 @@ export default function Dashboard() {
             </div>
           ) : (
             <>
-              {youAreOwedList.slice(0, 3).map(([userId, bal]) => (
-                <div key={userId} className="flex items-center justify-between p-4 rounded-2xl glass card-hover">
+              {youAreOwedList.map(({ userId, groupId, cents }) => (
+                <div key={`${userId}-${groupId}`} className="flex items-center justify-between p-4 rounded-2xl glass card-hover">
                   <div className="flex items-center gap-3">
                     {users[userId]?.photoURL ? (
                       <img src={users[userId].photoURL} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-emerald-500/20" referrerPolicy="no-referrer" />
@@ -170,17 +134,17 @@ export default function Dashboard() {
                     )}
                     <div>
                       <h4 className="font-semibold text-[#1a2d2a]">{users[userId]?.displayName || 'Unknown'}</h4>
-                      <p className="text-xs text-[#6e8581] uppercase tracking-wide mt-0.5">Owed to you</p>
+                      <p className="text-xs text-[#6e8581] mt-0.5">{groupName(groupId)}</p>
                     </div>
                   </div>
                   <div className="text-right">
                     <p className="text-xs font-bold uppercase tracking-widest text-[#076c65] mb-0.5">Owes You</p>
-                    <p className="text-lg font-bold text-[#076c65]">{currencySymbol}{bal.toFixed(2)}</p>
+                    <p className="text-lg font-bold text-[#076c65]">{currencySymbol}{formatCents(cents)}</p>
                   </div>
                 </div>
               ))}
-              {youOweList.slice(0, 3).map(([userId, bal]) => (
-                <div key={userId} className="flex items-center justify-between p-4 rounded-2xl glass card-hover">
+              {youOweList.map(({ userId, groupId, cents }) => (
+                <div key={`${userId}-${groupId}`} className="flex items-center justify-between p-4 rounded-2xl glass card-hover">
                   <div className="flex items-center gap-3">
                     {users[userId]?.photoURL ? (
                       <img src={users[userId].photoURL} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-rose-500/20" referrerPolicy="no-referrer" />
@@ -191,15 +155,15 @@ export default function Dashboard() {
                     )}
                     <div>
                       <h4 className="font-semibold text-[#1a2d2a]">{users[userId]?.displayName || 'Unknown'}</h4>
-                      <p className="text-xs text-[#6e8581] uppercase tracking-wide mt-0.5">You owe them</p>
+                      <p className="text-xs text-[#6e8581] mt-0.5">{groupName(groupId)}</p>
                     </div>
                   </div>
                   <div className="text-right">
                     <p className="text-xs font-bold uppercase tracking-widest text-[#b53f3f] mb-0.5">You Owe</p>
-                    <p className="text-lg font-bold text-[#b53f3f] mb-2">{currencySymbol}{Math.abs(bal).toFixed(2)}</p>
+                    <p className="text-lg font-bold text-[#b53f3f] mb-2">{currencySymbol}{formatCents(cents)}</p>
                     <button
                       onClick={() => {
-                        setSettlePrefill({ userId, amount: Math.abs(bal) });
+                        setSettlePrefill({ userId, amount: fromCents(-cents), groupId });
                         setIsSettleModalOpen(true);
                       }}
                       className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-rose-500 to-rose-600 text-white text-xs font-bold active-bounce shadow-md shadow-rose-500/20"
@@ -223,6 +187,7 @@ export default function Dashboard() {
           }} 
           prefillUserId={settlePrefill?.userId}
           prefillAmount={settlePrefill?.amount}
+          prefillGroupId={settlePrefill?.groupId}
         />
       )}
     </motion.div>
