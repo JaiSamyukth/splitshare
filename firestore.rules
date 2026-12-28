@@ -115,7 +115,7 @@ service cloud.firestore {
 
     function isValidGroup(data) {
       return hasRequiredFields(['name', 'members', 'createdBy', 'createdAt']) &&
-             hasOnlyAllowedFields(['name', 'members', 'pendingMembers', 'createdBy', 'createdAt']) &&
+             hasOnlyAllowedFields(['name', 'members', 'pendingMembers', 'createdBy', 'createdAt', 'inviteCode']) &&
              data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
              data.members is list && data.members.size() > 0 && data.members.size() <= 100 &&
              (!('pendingMembers' in data) || (data.pendingMembers is list && data.pendingMembers.size() <= 100)) &&
@@ -200,29 +200,45 @@ service cloud.firestore {
       allow read: if isAuthenticated() && (request.auth.uid in resource.data.members || ('pendingMembers' in resource.data && request.auth.uid in resource.data.pendingMembers));
       allow create: if isAuthenticated() && request.resource.data.createdBy == request.auth.uid &&
                     request.resource.data.members == [request.auth.uid] &&
+                    !('inviteCode' in request.resource.data) &&
                     isValidGroup(request.resource.data);
       allow update: if isAuthenticated() &&
                     isValidGroup(request.resource.data) &&
                     request.resource.data.createdAt == resource.data.createdAt &&
-                    (ownerUpdate() || memberUpdate() || inviteAnswer());
+                    (ownerUpdate() || memberUpdate() || inviteAnswer() || linkJoin());
       allow delete: if isAuthenticated() && resource.data.createdBy == request.auth.uid;
 
       function pending(data) {
         return data.get('pendingMembers', []);
       }
 
+      function code(data) {
+        return data.get('inviteCode', '');
+      }
+
+      // A new code must come with its invite, so it can't point at another group.
+      function linkIsValid() {
+        return code(request.resource.data) == '' ||
+               code(request.resource.data) == code(resource.data) ||
+               getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.groupId == groupId;
+      }
+
       // The owner can remove members and hand over the group, but nobody can add
-      // someone as a member: people join by accepting an invite.
+      // someone as a member: people join by accepting an invite or using the link.
       function ownerUpdate() {
         return resource.data.createdBy == request.auth.uid &&
                resource.data.members.hasAll(request.resource.data.members) &&
-               request.resource.data.createdBy in request.resource.data.members;
+               request.resource.data.createdBy in request.resource.data.members &&
+               linkIsValid();
       }
 
-      // Members can rename the group, manage invites, and leave.
+      // Members can rename the group, manage invites, turn the link on, and leave.
+      // Only the owner can turn the link off.
       function memberUpdate() {
         return request.auth.uid in resource.data.members &&
                request.resource.data.createdBy == resource.data.createdBy &&
+               (code(resource.data) == '' || code(request.resource.data) == code(resource.data)) &&
+               linkIsValid() &&
                (request.resource.data.members == resource.data.members ||
                 (request.auth.uid != resource.data.createdBy &&
                  request.resource.data.members == resource.data.members.removeAll([request.auth.uid])));
@@ -237,10 +253,48 @@ service cloud.firestore {
                 request.resource.data.members == resource.data.members.concat([request.auth.uid]));
       }
 
+      // Someone with the link adds only themselves. Knowing the code is proved by the
+      // join record they save under it in the same write.
+      function linkJoin() {
+        return code(resource.data) != '' &&
+               !(request.auth.uid in resource.data.members) &&
+               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'pendingMembers']) &&
+               request.resource.data.members == resource.data.members.concat([request.auth.uid]) &&
+               pending(request.resource.data) == pending(resource.data).removeAll([request.auth.uid]) &&
+               existsAfter(/databases/$(database)/documents/invites/$(resource.data.inviteCode)/joins/$(request.auth.uid));
+      }
+
       match /messages/{messageId} {
         allow read: if isAuthenticated() && isGroupMember(groupId);
         allow create: if isAuthenticated() && isGroupMember(groupId) && isValidMessage(request.resource.data);
         allow delete: if isAuthenticated() && isGroupMember(groupId) && resource.data.senderId == request.auth.uid;
+      }
+    }
+
+    // Invite links. The document ID is the secret code in the link, so invites can be
+    // opened by code but never listed.
+    match /invites/{inviteCode} {
+      function groupAfter(id) {
+        return getAfter(/databases/$(database)/documents/groups/$(id)).data;
+      }
+      function matchesGroup() {
+        return request.resource.data.keys().hasOnly(['groupId', 'groupName']) &&
+               isGroupMember(request.resource.data.groupId) &&
+               groupAfter(request.resource.data.groupId).get('inviteCode', '') == inviteCode &&
+               groupAfter(request.resource.data.groupId).name == request.resource.data.groupName;
+      }
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated() && inviteCode.size() >= 20 && matchesGroup();
+      // Keeps the name current when the group is renamed.
+      allow update: if isAuthenticated() && request.resource.data.groupId == resource.data.groupId && matchesGroup();
+      allow delete: if isAuthenticated() &&
+                    get(/databases/$(database)/documents/groups/$(resource.data.groupId)).data.createdBy == request.auth.uid;
+
+      match /joins/{userId} {
+        allow read: if false;
+        allow create, update: if isOwner(userId) && request.resource.data.keys().hasOnly(['at']) &&
+                      request.resource.data.at == request.time;
       }
     }
 

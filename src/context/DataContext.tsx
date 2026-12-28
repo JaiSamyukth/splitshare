@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, updateDoc, deleteDoc, getDoc, getDocs, orderBy, limit } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, updateDoc, deleteDoc, getDoc, getDocs, orderBy, limit, writeBatch, deleteField, arrayUnion, arrayRemove } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from './AuthContext';
-import { Expense, Group, User } from '../types';
+import { Expense, Group, Invite, User } from '../types';
 import { normalizeExpense } from '../utils/balances';
 import { normalizeUsername } from '../utils/username';
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrorHandler';
@@ -31,6 +31,11 @@ interface DataContextType {
   deleteGroup: (groupId: string) => Promise<void>;
   renameGroup: (groupId: string, name: string) => Promise<void>;
   transferGroup: (groupId: string, ownerId: string) => Promise<void>;
+  turnOnInviteLink: (groupId: string) => Promise<void>;
+  turnOffInviteLink: (groupId: string) => Promise<void>;
+  /** The group behind an invite link, or null if the link is off or wrong. */
+  getInvite: (code: string) => Promise<Invite | null>;
+  joinByLink: (code: string, groupId: string) => Promise<void>;
   /** Fetches profiles that are not loaded yet, for people outside the user's groups and expenses. */
   loadUsers: (ids: string[]) => Promise<void>;
 }
@@ -305,10 +310,17 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       const newMembers = group.members.filter(id => id !== memberId);
       const newPending = (group.pendingMembers || []).filter(id => id !== memberId);
       
-      await updateDoc(doc(db, 'groups', groupId), {
+      // Someone who was removed could otherwise walk back in with the old link.
+      const closesLink = group.inviteCode && group.members.includes(memberId) && memberId !== currentUser.uid;
+
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'groups', groupId), {
         members: newMembers,
-        pendingMembers: newPending
+        pendingMembers: newPending,
+        ...(closesLink && { inviteCode: deleteField() })
       });
+      if (closesLink) batch.delete(doc(db, 'invites', group.inviteCode!));
+      await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `groups/${groupId}`);
       throw error;
@@ -336,7 +348,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const deleteGroup = async (groupId: string) => {
     if (!currentUser) return;
     try {
-      await deleteDoc(doc(db, 'groups', groupId));
+      const inviteCode = groups.find(g => g.id === groupId)?.inviteCode;
+      const batch = writeBatch(db);
+      if (inviteCode) batch.delete(doc(db, 'invites', inviteCode));
+      batch.delete(doc(db, 'groups', groupId));
+      await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `groups/${groupId}`);
       throw error;
@@ -352,8 +368,50 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const renameGroup = (groupId: string, name: string) => updateGroup(groupId, { name });
+  const renameGroup = async (groupId: string, name: string) => {
+    const inviteCode = groups.find(g => g.id === groupId)?.inviteCode;
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'groups', groupId), { name });
+    if (inviteCode) batch.update(doc(db, 'invites', inviteCode), { groupName: name });
+    await batch.commit();
+  };
   const transferGroup = (groupId: string, ownerId: string) => updateGroup(groupId, { createdBy: ownerId });
+
+  const turnOnInviteLink = async (groupId: string) => {
+    const group = groups.find(g => g.id === groupId);
+    if (!group || group.inviteCode) return;
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'invites', code), { groupId, groupName: group.name });
+    batch.update(doc(db, 'groups', groupId), { inviteCode: code });
+    await batch.commit();
+  };
+
+  const turnOffInviteLink = async (groupId: string) => {
+    const inviteCode = groups.find(g => g.id === groupId)?.inviteCode;
+    if (!inviteCode) return;
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'groups', groupId), { inviteCode: deleteField() });
+    batch.delete(doc(db, 'invites', inviteCode));
+    await batch.commit();
+  };
+
+  const getInvite = useCallback(async (code: string): Promise<Invite | null> => {
+    const snap = await getDoc(doc(db, 'invites', code));
+    return snap.exists() ? snap.data() as Invite : null;
+  }, []);
+
+  const joinByLink = async (code: string, groupId: string) => {
+    if (!currentUser) return;
+    const batch = writeBatch(db);
+    // The rules accept the join because this record sits under the secret code.
+    batch.set(doc(db, 'invites', code, 'joins', currentUser.uid), { at: serverTimestamp() });
+    batch.update(doc(db, 'groups', groupId), {
+      members: arrayUnion(currentUser.uid),
+      pendingMembers: arrayRemove(currentUser.uid),
+    });
+    await batch.commit();
+  };
 
   const loadUsers = async (ids: string[]) => {
     const found: Record<string, User> = {};
@@ -375,7 +433,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       addExpense, editExpense, deleteExpense, searchUsersByUsername, getUserByUsername,
       createGroup, acceptGroupInvite, rejectGroupInvite,
       removeGroupMember, inviteToGroup, deleteGroup,
-      renameGroup, transferGroup, loadUsers
+      renameGroup, transferGroup, loadUsers,
+      turnOnInviteLink, turnOffInviteLink, getInvite, joinByLink
     }}>
       {children}
     </DataContext.Provider>

@@ -17,6 +17,14 @@ export interface Group {
   pendingMembers?: string[];
   createdBy: string;
   createdAt: any;
+  /** Set while the group's invite link is on. Anyone with the link can join. */
+  inviteCode?: string;
+}
+
+/** What someone with an invite link can see before they join. */
+export interface Invite {
+  groupId: string;
+  groupName: string;
 }
 
 export interface Expense {

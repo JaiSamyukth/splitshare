@@ -7,6 +7,7 @@ export default function Login() {
   const { currentUser, loading, login, loginError } = useAuth();
   const location = useLocation();
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const isInvited = location.state?.from?.startsWith('/join/');
 
   if (currentUser) {
     return <Navigate to={location.state?.from || '/dashboard'} replace />;
@@ -67,8 +68,8 @@ export default function Login() {
           className="mx-auto w-full max-w-sm pt-4 lg:pt-0"
         >
           <div className="mb-8 lg:mb-10">
-            <h2 className="text-3xl font-bold tracking-tight text-[#1a2d2a] mb-2">Welcome</h2>
-            <p className="text-[#6e8581]">Sign in to your account to continue.</p>
+            <h2 className="text-3xl font-bold tracking-tight text-[#1a2d2a] mb-2">{isInvited ? "You're invited" : 'Welcome'}</h2>
+            <p className="text-[#6e8581]">{isInvited ? 'Sign in to see the group and join it.' : 'Sign in to your account to continue.'}</p>
           </div>
 
           {/* Error message display */}

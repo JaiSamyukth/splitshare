@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Search, UserPlus } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useChat } from '../context/ChatContext';
 import { useData } from '../context/DataContext';
 import { User } from '../types';
+import { suggestedPeople } from '../utils/people';
 import { normalizeUsername } from '../utils/username';
 
 interface UserPickerProps {
@@ -9,11 +12,17 @@ interface UserPickerProps {
   /** Text such as "Already in the group" to show a match that can't be picked. */
   blockedReason?: (user: User) => string | null;
   disabled?: boolean;
+  /** Offer people the user already splits with until they start typing. */
+  suggest?: boolean;
 }
 
+const MAX_SUGGESTIONS = 5;
+
 /** Finds people by username. Shows matches while typing; picking one calls onPick. */
-export default function UserPicker({ onPick, blockedReason, disabled }: UserPickerProps) {
-  const { searchUsersByUsername } = useData();
+export default function UserPicker({ onPick, blockedReason, disabled, suggest }: UserPickerProps) {
+  const { searchUsersByUsername, groups, expenses, users } = useData();
+  const { chatPartners } = useChat();
+  const { currentUser } = useAuth();
   const [text, setText] = useState('');
   const [matches, setMatches] = useState<User[] | null>(null);
   const [error, setError] = useState('');
@@ -52,11 +61,19 @@ export default function UserPicker({ onPick, blockedReason, disabled }: UserPick
       setText('');
     } catch (err) {
       console.error('Could not add user:', err);
-      setError(`Couldn't add @${user.username}. Please try again.`);
+      setError(`Couldn't add ${user.displayName}. Please try again.`);
     } finally {
       setPickingUid(null);
     }
   };
+
+  const suggestions = suggest && currentUser && !text
+    ? suggestedPeople(currentUser.uid, groups, expenses, chatPartners)
+        .map(id => users[id])
+        .filter(user => user && !blockedReason?.(user))
+        .slice(0, MAX_SUGGESTIONS)
+    : [];
+  const shown = suggestions.length > 0 ? suggestions : matches || [];
 
   return (
     <div>
@@ -93,9 +110,10 @@ export default function UserPicker({ onPick, blockedReason, disabled }: UserPick
         )}
       </div>
 
-      {matches && matches.length > 0 && (
+      {suggestions.length > 0 && <p className="mt-3 px-1 text-sm text-slate-600">People you know</p>}
+      {shown.length > 0 && (
         <ul className="mt-2 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
-          {matches.map((user) => {
+          {shown.map((user) => {
             const blocked = blockedReason?.(user);
             return (
               <li key={user.uid}>
@@ -114,7 +132,7 @@ export default function UserPicker({ onPick, blockedReason, disabled }: UserPick
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-slate-700">{user.displayName}</span>
-                    <span className="block truncate text-xs text-slate-500">@{user.username}</span>
+                    {user.username && <span className="block truncate text-xs text-slate-500">@{user.username}</span>}
                   </span>
                   {blocked ? (
                     <span className="shrink-0 text-xs text-slate-500">{blocked}</span>

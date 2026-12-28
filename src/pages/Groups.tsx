@@ -122,6 +122,7 @@ export default function Groups() {
                 <div>
                   <div className="mb-3">
                     <UserPicker
+                      suggest
                       disabled={isSubmitting}
                       onPick={(user) => setCreateAddedUsers(prev => [...prev, user])}
                       blockedReason={(user) => createAddedUsers.some(u => u.uid === user.uid) ? 'Added' : null}

@@ -8,3 +8,9 @@ export function knownPeople(uid: string, groups: Group[], expenses: Expense[], c
   ids.delete(uid);
   return [...ids];
 }
+
+/** People to offer before the user types: whoever they split with most recently, then other group members. */
+export function suggestedPeople(uid: string, groups: Group[], expenses: Expense[], chatPartners: string[]): string[] {
+  const recent = expenses.flatMap(e => Object.keys(e.splits)).filter(id => id !== uid);
+  return [...new Set([...recent, ...knownPeople(uid, groups, expenses, chatPartners)])];
+}

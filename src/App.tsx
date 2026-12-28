@@ -9,6 +9,7 @@ import Login from './pages/Login';
 import ChooseUsername from './pages/ChooseUsername';
 import Groups from './pages/Groups';
 import GroupDetail from './pages/GroupDetail';
+import JoinGroup from './pages/JoinGroup';
 import People from './pages/People';
 import PersonDetail from './pages/PersonDetail';
 import RecentActivity from './pages/RecentActivity';
@@ -67,6 +68,7 @@ export default function App() {
               <Route path="/groups" element={<Groups />} />
               <Route path="/analytics" element={<RecentActivity />} />
               <Route path="/groups/:groupId" element={<GroupDetail />} />
+              <Route path="/join/:code" element={<JoinGroup />} />
               <Route path="/people" element={<People />} />
               <Route path="/people/:uid" element={<PersonDetail />} />
               <Route path="/settings" element={<Settings />} />

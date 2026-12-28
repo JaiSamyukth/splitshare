@@ -8,6 +8,7 @@ export default function InviteMember({ group }: { group: Group }) {
   const { toast } = useFeedback();
   return (
     <UserPicker
+      suggest
       onPick={async user => {
         await inviteToGroup(group.id, [user.uid]);
         toast(`${user.displayName} was invited.`);

@@ -13,6 +13,7 @@ import ChatPanel from '../components/ChatPanel';
 import ExpenseList from '../components/ExpenseList';
 import { useFeedback } from '../components/Feedback';
 import GroupBalances from '../components/GroupBalances';
+import InviteLink from '../components/InviteLink';
 import InviteMember from '../components/InviteMember';
 import { Avatar, EmptyState, ListSkeleton, Segmented } from '../components/ui';
 
@@ -121,12 +122,12 @@ function Members({ group }: { group: Group }) {
   };
 
   const leave = async () => {
-    if (!await confirm({ title: `Leave ${group.name}?`, text: `You will need a new invite to come back.${unsettled(me)}`, confirmLabel: 'Leave' })) return;
+    if (!await confirm({ title: `Leave ${group.name}?`, text: `${group.inviteCode ? '' : 'You will need a new invite to come back.'}${unsettled(me)}`, confirmLabel: 'Leave' })) return;
     if (await attempt(() => removeGroupMember(group.id, me), 'You could not leave the group. Try again.')) navigate('/groups');
   };
 
   const remove = async (uid: string) => {
-    if (!await confirm({ title: `Remove ${nameOf(uid)}?`, text: `They will lose access to this group and its chat.${unsettled(uid)}`, confirmLabel: 'Remove' })) return;
+    if (!await confirm({ title: `Remove ${nameOf(uid)}?`, text: `They will lose access to this group and its chat.${group.inviteCode ? ' The invite link will be turned off too.' : ''}${unsettled(uid)}`, confirmLabel: 'Remove' })) return;
     await attempt(() => removeGroupMember(group.id, uid), 'That member was not removed. Try again.');
   };
 
@@ -154,6 +155,7 @@ function Members({ group }: { group: Group }) {
       <div>
         <h2 className="section-title mb-2">Invite someone</h2>
         <InviteMember group={group} />
+        <InviteLink group={group} />
       </div>
 
       <div>
