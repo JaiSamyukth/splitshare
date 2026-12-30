@@ -82,11 +82,19 @@ npx firebase-tools@14 deploy --only firestore:rules
 
 ### Building for Android
 
+Needs Android Studio Otter (2025.2.1) or newer, with JDK 21 and the Android 16 (API 36) SDK.
+
 ```bash
-npm run build
-npx cap sync android
+npm install
+npm run android:sync      # builds the web code and copies it into android/
 npx cap open android
 ```
+
+For a Google Play release:
+
+1. Raise `versionCode` in `android/app/build.gradle` above the highest one in Play Console.
+2. Copy `android/keystore.properties.example` to `android/keystore.properties` and fill in the upload key. Git ignores the copy.
+3. In `android/`, run `./gradlew bundleRelease` (`gradlew.bat` on Windows). The bundle is `android/app/build/outputs/bundle/release/app-release.aab`.
 
 ## Project Structure
 

@@ -57,9 +57,17 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 body.native-platform {
-  --mobile-top-padding: 32px;
-  padding-top: var(--mobile-top-padding);
-  padding-bottom: var(--safe-area-inset-bottom);
+  --mobile-top-padding: env(safe-area-inset-top, 0px);
+}
+
+/* The app draws behind the status bar, so keep its white icons on a dark strip. */
+body.native-platform::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top, 0px);
+  background: #044d4b;
+  z-index: 100;
 }
 
 /* ─── Scrollbar ─── */
