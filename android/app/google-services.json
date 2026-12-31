@@ -1,41 +1,33 @@
 {
   "project_info": {
-    "project_number": "901451952485",
-    "project_id": "gen-lang-client-0128511535",
-    "storage_bucket": "gen-lang-client-0128511535.firebasestorage.app"
+    "project_number": "293349335954",
+    "project_id": "splitshare-1b3ce",
+    "storage_bucket": "splitshare-1b3ce.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:901451952485:android:3b8f16e9916299e030718c",
+        "mobilesdk_app_id": "1:293349335954:android:56ab9d8e4fee932ad9d74b",
         "android_client_info": {
           "package_name": "com.splitshare.app"
         }
       },
       "oauth_client": [
         {
-          "client_id": "901451952485-ho7gado1qds2da067u5jrqp333eolg9s.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.splitshare.app",
-            "certificate_hash": "56627a9aaac6726e83566634dbc7a8666b8e7fc1"
-          }
-        },
-        {
-          "client_id": "901451952485-q6d3tt9nsfmlla0o3fsogmqpl7vg1elc.apps.googleusercontent.com",
+          "client_id": "293349335954-ug71j3c55fcomvl2nd2avhk8iurm3vte.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyASLOcLEJdiuhu42e6eVkXbYayaefHJYWY"
+          "current_key": "AIzaSyC6YbNBJnFhqsy5wJX-IDixRbiLYD9F8Wk"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "901451952485-q6d3tt9nsfmlla0o3fsogmqpl7vg1elc.apps.googleusercontent.com",
+              "client_id": "293349335954-ug71j3c55fcomvl2nd2avhk8iurm3vte.apps.googleusercontent.com",
               "client_type": 3
             }
           ]
