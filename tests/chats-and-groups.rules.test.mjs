@@ -107,3 +107,24 @@ test('ownership can only be handed to a member, by the owner', async () => {
   await assertSucceeds(updateDoc(group('a'), { createdBy: 'b' }));
   await assertSucceeds(deleteDoc(group('b')));
 });
+
+test('expenses saved by the 5.1.1 Play release can still be edited', async () => {
+  const expense = {
+    description: 'Dinner', amount: 100, date: new Date(), creatorId: 'a', payerId: 'a', groupId: 'g',
+    participants: ['a', 'b'], splits: { a: { paid: 100, owed: 50 }, b: { paid: 0, owed: 50 } },
+    splitType: 'equal', category: 'General', paymentMethod: 'Cash', notes: '', type: 'expense', createdAt: serverTimestamp(),
+  };
+  const ref = await assertSucceeds(addDoc(collection(dbFor('a'), 'expenses'), expense));
+  await assertSucceeds(updateDoc(doc(dbFor('b'), 'expenses', ref.id), { description: 'Lunch', splitType: 'exact' }));
+  await assertFails(updateDoc(doc(dbFor('b'), 'expenses', ref.id), { splitType: 'other' }));
+});
+
+test('friends from earlier versions are visible only to the two people, and read-only', async () => {
+  await env.withSecurityRulesDisabled((admin) =>
+    setDoc(doc(admin.firestore(), 'friendships/f'), { users: ['a', 'b'], status: 'accepted', initiator: 'a', createdAt: new Date() }));
+  const friendsOf = (uid, of = uid) => getDocs(query(collection(dbFor(uid), 'friendships'), where('users', 'array-contains', of)));
+  await assertSucceeds(friendsOf('b'));
+  await assertFails(friendsOf('d', 'a'));
+  await assertFails(updateDoc(doc(dbFor('a'), 'friendships/f'), { status: 'pending' }));
+  await assertFails(addDoc(collection(dbFor('a'), 'friendships'), { users: ['a', 'c'], status: 'accepted' }));
+});

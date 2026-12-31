@@ -43,6 +43,7 @@ export interface Expense {
   paymentMethod?: string;
   notes?: string;
   receiptUrl?: string;
+  splitType?: 'equal' | 'exact' | 'percentage' | 'shares';
 }
 
 export interface Message {

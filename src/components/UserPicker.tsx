@@ -20,7 +20,7 @@ const MAX_SUGGESTIONS = 5;
 
 /** Finds people by username. Shows matches while typing; picking one calls onPick. */
 export default function UserPicker({ onPick, blockedReason, disabled, suggest }: UserPickerProps) {
-  const { searchUsersByUsername, groups, expenses, users } = useData();
+  const { searchUsersByUsername, groups, expenses, friends, users } = useData();
   const { chatPartners } = useChat();
   const { currentUser } = useAuth();
   const [text, setText] = useState('');
@@ -68,7 +68,7 @@ export default function UserPicker({ onPick, blockedReason, disabled, suggest }:
   };
 
   const suggestions = suggest && currentUser && !text
-    ? suggestedPeople(currentUser.uid, groups, expenses, chatPartners)
+    ? suggestedPeople(currentUser.uid, groups, expenses, [...chatPartners, ...friends])
         .map(id => users[id])
         .filter(user => user && !blockedReason?.(user))
         .slice(0, MAX_SUGGESTIONS)

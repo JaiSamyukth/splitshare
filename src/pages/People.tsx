@@ -11,7 +11,7 @@ import { Avatar, EmptyState, ListSkeleton, PageHeader, UnreadDot } from '../comp
 import UserPicker from '../components/UserPicker';
 
 export default function People() {
-  const { groups, expenses, users, loading } = useData();
+  const { groups, expenses, friends, users, loading } = useData();
   const { currentUser, userProfile } = useAuth();
   const { chatPartners, lastMessages, isUnread } = useChat();
   const balances = useBalances();
@@ -19,7 +19,7 @@ export default function People() {
   if (!currentUser) return null;
 
   const me = currentUser.uid;
-  const people = knownPeople(me, groups, expenses, chatPartners)
+  const people = knownPeople(me, groups, expenses, [...chatPartners, ...friends])
     .map(uid => {
       const chatId = directChat(me, uid).id;
       return { uid, last: lastMessages[chatId], unread: isUnread(chatId), cents: balances.filter(b => b.userId === uid).reduce((sum, b) => sum + b.cents, 0) };

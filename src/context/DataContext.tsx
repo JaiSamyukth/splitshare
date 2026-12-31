@@ -15,6 +15,8 @@ interface DataContextType {
   /** Every expense in each group. A group is missing until its expenses load, or if they can't be read. */
   groupLedgers: Record<string, Expense[]>;
   groups: Group[];
+  /** People the user became friends with in earlier versions of the app. */
+  friends: string[];
   users: Record<string, User>;
   addExpense: (expense: Omit<Expense, 'id' | 'createdAt'>) => Promise<void>;
   editExpense: (id: string, expense: Partial<Omit<Expense, 'id' | 'createdAt'>>) => Promise<void>;
@@ -47,6 +49,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [myExpenses, setMyExpenses] = useState<Expense[]>([]);
   const [groupLedgers, setGroupLedgers] = useState<Record<string, Expense[]>>({});
   const [groups, setGroups] = useState<Group[]>([]);
+  const [friends, setFriends] = useState<string[]>([]);
   const [fetchedUsers, setUsers] = useState<Record<string, User>>({});
 
   // Fetched profiles aren't refreshed, so take the signed-in user's from where they edit it.
@@ -64,6 +67,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     if (!currentUser) {
       setMyExpenses([]);
       setGroups([]);
+      setFriends([]);
       setUsers({});
       return;
     }
@@ -111,7 +115,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       });
     }, (error) => handleFirestoreError(error, OperationType.LIST, 'groups'));
 
+    const unsubFriends = onSnapshot(query(collection(db, 'friendships'), where('users', 'array-contains', uid)), (snapshot) => {
+      setFriends(snapshot.docs
+        .filter(d => d.data().status === 'accepted')
+        .flatMap(d => (d.data().users as string[]).filter(id => id !== uid)));
+    }, (error) => handleFirestoreError(error, OperationType.LIST, 'friendships'));
+
     return () => {
+      unsubFriends();
       unsubExpenses();
       unsubGroups();
       unsubPendingGroups();
@@ -164,6 +175,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const fetchUsers = async () => {
       const userIds = new Set<string>();
       userIds.add(currentUser.uid);
+      friends.forEach(u => userIds.add(u));
       
       groups.forEach(g => {
         g.members.forEach(u => userIds.add(u));
@@ -197,7 +209,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     };
 
     fetchUsers();
-  }, [groups, expenses, groupLedgers, currentUser]);
+  }, [groups, expenses, groupLedgers, friends, currentUser]);
 
   const addExpense = async (expense: Omit<Expense, 'id' | 'createdAt'>) => {
     try {
@@ -429,7 +441,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   return (
     <DataContext.Provider value={{ 
       loading: !expensesLoaded || !groupsLoaded,
-      expenses, groupLedgers, groups, users, 
+      expenses, groupLedgers, groups, friends, users, 
       addExpense, editExpense, deleteExpense, searchUsersByUsername, getUserByUsername,
       createGroup, acceptGroupInvite, rejectGroupInvite,
       removeGroupMember, inviteToGroup, deleteGroup,

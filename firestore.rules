@@ -125,7 +125,7 @@ service cloud.firestore {
 
     function isValidExpense(data) {
       return hasRequiredFields(['description', 'amount', 'date', 'creatorId', 'payerId', 'participants', 'splits', 'createdAt', 'type']) &&
-             hasOnlyAllowedFields(['description', 'amount', 'date', 'creatorId', 'payerId', 'groupId', 'participants', 'splits', 'createdAt', 'type', 'category', 'paymentMethod', 'notes', 'receiptUrl']) &&
+             hasOnlyAllowedFields(['description', 'amount', 'date', 'creatorId', 'payerId', 'groupId', 'participants', 'splits', 'createdAt', 'type', 'category', 'paymentMethod', 'notes', 'receiptUrl', 'splitType']) &&
              data.description is string && data.description.size() > 0 && data.description.size() < 200 &&
              data.amount is number && data.amount >= 0 &&
              data.date is timestamp &&
@@ -139,7 +139,8 @@ service cloud.firestore {
              (!('category' in data) || (data.category is string && data.category.size() < 100)) &&
              (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() < 100)) &&
              (!('notes' in data) || (data.notes is string && data.notes.size() < 1000)) &&
-             (!('receiptUrl' in data) || (data.receiptUrl is string && data.receiptUrl.size() < 1000));
+             (!('receiptUrl' in data) || (data.receiptUrl is string && data.receiptUrl.size() < 1000)) &&
+             (!('splitType' in data) || data.splitType in ['equal', 'exact', 'percentage', 'shares']);
     }
 
     function isValidMessage(data) {
@@ -314,6 +315,13 @@ service cloud.firestore {
         allow create: if isParticipant() && isValidMessage(request.resource.data);
         allow delete: if isParticipant() && resource.data.senderId == request.auth.uid;
       }
+    }
+
+    // Friends made in versions 4 and 5 of the app. New ones aren't created any more,
+    // because anyone can be added by username.
+    match /friendships/{friendshipId} {
+      allow read: if isAuthenticated() && request.auth.uid in resource.data.users;
+      allow write: if false;
     }
 
     match /expenses/{expenseId} {

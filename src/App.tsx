@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DataProvider } from './context/DataContext';
 import { ChatProvider } from './context/ChatContext';
@@ -17,7 +17,9 @@ import Settings from './pages/Settings';
 import Privacy from './pages/Privacy';
 import TermsAndCondition from './pages/TermsAndCondition';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
+import { closeTopDialog } from './utils/backButton';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { currentUser, userProfile, loading, profileFailed, retryProfile, logout } = useAuth();
@@ -40,6 +42,25 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/** Android's back button: close the open dialog, then go back, then leave from the first screen. */
+function AndroidBackButton() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const listener = NativeApp.addListener('backButton', ({ canGoBack }) => {
+      if (closeTopDialog()) return;
+      if (pathname === '/dashboard' || pathname === '/login') NativeApp.minimizeApp();
+      else if (canGoBack) navigate(-1);
+      else navigate('/dashboard', { replace: true });
+    });
+    return () => { listener.then(l => l.remove()); };
+  }, [pathname, navigate]);
+
+  return null;
+}
+
 export default function App() {
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
@@ -55,6 +76,7 @@ export default function App() {
       <DataProvider>
         <ChatProvider>
         <Router>
+          <AndroidBackButton />
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/login" element={<Login />} />

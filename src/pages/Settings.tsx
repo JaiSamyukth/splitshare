@@ -5,7 +5,7 @@ import { LogOut } from 'lucide-react';
 import { useFeedback } from '../components/Feedback';
 import { Avatar, PageHeader } from '../components/ui';
 import UsernameField from '../components/UsernameField';
-import { currencies } from '../utils/currency';
+import { currencies, DEFAULT_CURRENCY } from '../utils/currency';
 import { getUsernameProblem, UsernameTakenError } from '../utils/username';
 
 export default function Settings() {
@@ -13,7 +13,7 @@ export default function Settings() {
   const [displayName, setDisplayName] = useState(userProfile?.displayName || '');
   const [username, setUsername] = useState(userProfile?.username || '');
   const [upiId, setUpiId] = useState(userProfile?.upiId || '');
-  const [currency, setCurrency] = useState(userProfile?.currency || 'USD');
+  const [currency, setCurrency] = useState(userProfile?.currency || DEFAULT_CURRENCY);
   const [isSaving, setIsSaving] = useState(false);
   const { toast } = useFeedback();
 

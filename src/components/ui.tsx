@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { motion } from 'motion/react';
 import clsx from 'clsx';
+import { closeOnBack } from '../utils/backButton';
 
 type Icon = React.ComponentType<{ className?: string }>;
 
@@ -145,6 +146,8 @@ export function Modal({ title, onClose, children, footer, keepOpen, size = 'md' 
       opener?.focus?.();
     };
   }, []);
+
+  useEffect(() => closeOnBack(() => latest.current.onClose()), []);
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">

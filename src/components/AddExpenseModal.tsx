@@ -16,7 +16,7 @@ import { Expense } from '../types';
 const personValue = (uid: string) => `person:${uid}`;
 
 export default function AddExpenseModal({ onClose, initialExpense, isReadOnly, defaultGroupId, defaultFriendId }: { onClose: () => void, initialExpense?: Expense, isReadOnly?: boolean, defaultGroupId?: string, defaultFriendId?: string }) {
-  const { addExpense, editExpense, deleteExpense, users, groups, expenses } = useData();
+  const { addExpense, editExpense, deleteExpense, users, groups, expenses, friends } = useData();
   const { chatPartners } = useChat();
   const { currentUser, userProfile } = useAuth();
   const { toast, confirm } = useFeedback();
@@ -31,7 +31,7 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly, d
     : defaultFriendId;
   const people = Array.from(new Set([
     ...(initialFriendId ? [initialFriendId] : []),
-    ...knownPeople(currentUser.uid, groups, expenses, chatPartners),
+    ...knownPeople(currentUser.uid, groups, expenses, [...chatPartners, ...friends]),
   ]));
 
   // Everyone who can be part of an expense saved to this group, or with this person.
@@ -46,7 +46,7 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly, d
   );
   const [category, setCategory] = useState<string>(initialExpense?.category || 'General');
   const [amount, setAmount] = useState(initialExpense?.amount?.toString() || '');
-  const [splitType, setSplitType] = useState<'equal' | 'exact' | 'percentage' | 'shares'>(
+  const [splitType, setSplitType] = useState<NonNullable<Expense['splitType']>>(
     initialExpense && !isEqualSplit(initialExpense) ? 'exact' : 'equal'
   );
   const [payerId, setPayerId] = useState<string>(initialExpense?.payerId || currentUser.uid);
@@ -167,6 +167,7 @@ export default function AddExpenseModal({ onClose, initialExpense, isReadOnly, d
         ...(isGroup && { groupId: selectedGroup }),
         participants,
         splits,
+        splitType,
         category,
         paymentMethod,
         notes
