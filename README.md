@@ -90,6 +90,8 @@ npm run android:sync      # builds the web code and copies it into android/
 npx cap open android
 ```
 
+**Google sign-in uses the old Firebase project for now.** Google allows the app's signing fingerprint in only one project, and it is still registered in `gen-lang-client-0128511535`. So the web client ID in `android/app/google-services.json` is that project's, and `splitshare-1b3ce` accepts it (Authentication > Google > Safelist client IDs). Don't replace the file with a fresh download until the fingerprint has moved to `splitshare-1b3ce`.
+
 #### On GitHub
 
 The **Android release** workflow builds the bundle on every push to `main` and attaches it to the run, under Artifacts. It never uploads to Google Play. To get a signed bundle, add these under Settings > Secrets and variables > Actions:
