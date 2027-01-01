@@ -1,0 +1,89 @@
+name: Android release
+
+# Builds the Google Play bundle. It is signed only when the four ANDROID_* secrets
+# exist (see "Building for Android" in README.md). Nothing is uploaded to Google Play.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, claude/project-thread-30ux5k]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run android:sync
+
+      - name: Set up the upload key
+        id: key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "kind=unsigned" >> "$GITHUB_OUTPUT"
+            echo "No upload key secrets, so this bundle is unsigned and Google Play will refuse it." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for name in STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::The secret for $name is missing"; exit 1; fi
+          done
+          echo "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/upload.jks"
+          python3 - <<'PY'
+          import os
+          # Backslashes are escapes in a Java properties file.
+          esc = lambda v: ''.join('\\u%04x' % ord(c) for c in v)
+          env = os.environ
+          with open('android/keystore.properties', 'w') as f:
+              f.write('storeFile=%s/upload.jks\n' % env['RUNNER_TEMP'])
+              f.write('storePassword=%s\n' % esc(env['STORE_PASSWORD']))
+              f.write('keyAlias=%s\n' % esc(env['KEY_ALIAS']))
+              f.write('keyPassword=%s\n' % esc(env['KEY_PASSWORD']))
+          PY
+          echo "kind=signed" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        working-directory: android
+        run: ./gradlew --no-daemon bundleRelease assembleDebug
+
+      - name: Check the signature
+        if: steps.key.outputs.kind == 'signed'
+        run: jarsigner -verify android/app/build/outputs/bundle/release/app-release.aab | grep "jar verified"
+
+      - name: Remove the upload key
+        if: always()
+        run: rm -f android/keystore.properties "$RUNNER_TEMP/upload.jks"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: splitshare-${{ steps.key.outputs.kind }}-bundle
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: splitshare-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

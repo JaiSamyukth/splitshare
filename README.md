@@ -13,7 +13,7 @@ A modern expense splitting and group expense management application built with R
 - 💰 **Expenses** - Add, split, and track shared expenses
 - 🤝 **Settle Up** - Track and settle debts between friends
 - 📈 **Analytics** - Visualize spending patterns
-- 👤 **Friends** - Manage your friends list
+- 👤 **Usernames** - Find and add people by username; emails are only for signing in
 
 ## Tech Stack
 
@@ -60,13 +60,57 @@ A modern expense splitting and group expense management application built with R
    npm run dev
    ```
 
-### Building for Android
+### Running without touching live data
+
+This uses the Firebase emulators, which need Java. Sign in with any made-up Google account.
 
 ```bash
-npm run build
-npx cap sync android
+npm run emulators    # in one terminal
+npm run dev:local    # in another
+```
+
+`npm run test:rules` checks `firestore.rules` against the emulator.
+
+### Deploying the Firestore rules
+
+Hosting the app doesn't update the database rules. When `firestore.rules` changes, deploy it **before** the app:
+
+```bash
+npx firebase-tools@14 login
+npx firebase-tools@14 deploy --only firestore:rules
+```
+
+### Building for Android
+
+Needs Android Studio Otter (2025.2.1) or newer, with JDK 21 and the Android 16 (API 36) SDK.
+
+```bash
+npm install
+npm run android:sync      # builds the web code and copies it into android/
 npx cap open android
 ```
+
+**Google sign-in uses the old Firebase project for now.** Google allows the app's signing fingerprint in only one project, and it is still registered in `gen-lang-client-0128511535`. So the web client ID in `android/app/google-services.json` is that project's, and `splitshare-1b3ce` accepts it (Authentication > Google > Safelist client IDs). Don't replace the file with a fresh download until the fingerprint has moved to `splitshare-1b3ce`.
+
+#### On GitHub
+
+The **Android release** workflow builds the bundle on every push to `main` and attaches it to the run, under Artifacts. It never uploads to Google Play. To get a signed bundle, add these under Settings > Secrets and variables > Actions:
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | The upload key file as base64. In PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\path\to\upload-key.jks")) \| Set-Clipboard` |
+| `ANDROID_KEYSTORE_PASSWORD` | The key file's password |
+| `ANDROID_KEY_ALIAS` | The key's alias |
+| `ANDROID_KEY_PASSWORD` | The key's password, often the same as the file's |
+
+Raise `versionCode` in `android/app/build.gradle` above the highest one in Play Console before each release.
+
+#### On your computer
+
+
+1. Raise `versionCode` in `android/app/build.gradle` above the highest one in Play Console.
+2. Copy `android/keystore.properties.example` to `android/keystore.properties` and fill in the upload key. Git ignores the copy.
+3. In `android/`, run `./gradlew bundleRelease` (`gradlew.bat` on Windows). The bundle is `android/app/build/outputs/bundle/release/app-release.aab`.
 
 ## Project Structure
 

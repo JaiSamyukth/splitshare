@@ -1,7 +1,11 @@
+import { Link } from 'react-router-dom';
+
 export default function Privacy() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 pt-[var(--mobile-top-padding)]">
       <div className="max-w-3xl mx-auto">
+        <Link to="/dashboard" className="btn-secondary mb-4">Back to app</Link>
+        <br />
         <strong className="text-2xl font-bold">Privacy Policy</strong>
         <p className="mt-4">This privacy policy applies to the SplitShare app (hereby referred to as "Application") for mobile devices that was created by GenrecAI Labs (hereby referred to as "Service Provider") as a Free service. This service is intended for use "AS IS".</p>
 

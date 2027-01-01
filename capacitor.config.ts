@@ -9,9 +9,12 @@ const config: CapacitorConfig = {
       skipNativeAuth: true,
       providers: ['google.com'],
     },
+    // Android 16 always draws the app behind the status bar; index.css paints the strip.
     StatusBar: {
-      backgroundColor: '#044d4b',
       style: 'DARK'
+    },
+    SystemBars: {
+      initialViewportFitValueHint: 'cover'
     },
     SplashScreen: {
       launchShowDuration: 2000,

@@ -8,8 +8,20 @@ export const currencies = [
   { code: 'CAD', symbol: 'C$', name: 'Canadian Dollar' },
 ];
 
-export function getCurrencySymbol(code?: string): string {
-  if (!code) return '$';
-  const currency = currencies.find(c => c.code === code);
-  return currency ? currency.symbol : '$';
+/** Used until someone picks a currency in Settings, as in earlier Play releases. */
+export const DEFAULT_CURRENCY = 'INR';
+
+export function getCurrencySymbol(code = DEFAULT_CURRENCY): string {
+  return currencies.find(c => c.code === code)?.symbol ?? '₹';
+}
+
+
+/** "₹11,700.00": grouped digits, always unsigned. Say the direction in words or with a sign at the call site. */
+export function formatMoney(amount: number, code = DEFAULT_CURRENCY): string {
+  const digits = code === 'JPY' ? 0 : 2;
+  const value = Math.abs(amount).toLocaleString(code === 'INR' ? 'en-IN' : 'en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return `${getCurrencySymbol(code)}${value}`;
 }

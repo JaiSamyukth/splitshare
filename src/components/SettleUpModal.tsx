@@ -1,46 +1,75 @@
 import React, { useState } from 'react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
-import { X, ArrowRightLeft, Loader2 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { getCurrencySymbol } from '../utils/currency';
+import { ArrowRight, Loader2, Users } from 'lucide-react';
+import clsx from 'clsx';
+import { useBalances } from '../hooks/useBalances';
+import { buildSplits, fromCents, toCents } from '../utils/balances';
+import { formatMoney, getCurrencySymbol } from '../utils/currency';
 import { Expense } from '../types';
+import { useFeedback } from './Feedback';
+import { Avatar, EmptyState, Modal, Segmented } from './ui';
 
-export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, initialExpense, isReadOnly }: { onClose: () => void, prefillUserId?: string, prefillAmount?: number, initialExpense?: Expense, isReadOnly?: boolean }) {
+export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, prefillGroupId, prefillReceived, initialExpense, isReadOnly }: { onClose: () => void, prefillUserId?: string, prefillAmount?: number, prefillGroupId?: string | null, prefillReceived?: boolean, initialExpense?: Expense, isReadOnly?: boolean }) {
   const { addExpense, editExpense, deleteExpense, groups, users } = useData();
   const { currentUser, userProfile } = useAuth();
+  const { toast, confirm } = useFeedback();
   
-  const [amount, setAmount] = useState(initialExpense?.amount?.toString() || (prefillAmount ? prefillAmount.toString() : ''));
+  const [amount, setAmount] = useState(initialExpense?.amount?.toString() || (prefillAmount ? prefillAmount.toFixed(2) : ''));
   const [selectedFriend, setSelectedFriend] = useState<string>(
     initialExpense ? initialExpense.participants.find(p => p !== currentUser?.uid) || '' : (prefillUserId || '')
   );
+  // Which way the money went: paid by the current user, or received by them.
+  const [received, setReceived] = useState(
+    initialExpense ? initialExpense.payerId !== currentUser?.uid : !!prefillReceived
+  );
+  const [pickedGroup, setPickedGroup] = useState<string | null | undefined>(
+    initialExpense ? initialExpense.groupId || null : prefillGroupId
+  );
+  const balances = useBalances();
   const [paymentMethod, setPaymentMethod] = useState<string>(initialExpense?.paymentMethod || 'Cash');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
 
   if (!currentUser) return null;
 
   const friendsIds = Array.from(new Set(groups.flatMap(g => g.members))).filter(id => id !== currentUser.uid);
 
+  // A payment only lowers a group's balance if it is saved with that group.
+  const owedByMe = (groupId: string | null) => {
+    const cents = balances.find(b => b.userId === selectedFriend && b.groupId === groupId)?.cents || 0;
+    return received ? cents : -cents;
+  };
+  const sharedGroups = groups.filter(g => g.members.includes(currentUser.uid) && g.members.includes(selectedFriend));
+  const groupOptions = groups.filter(g => sharedGroups.includes(g) || g.id === pickedGroup);
+  const allowNoGroup = !initialExpense?.groupId &&
+    (sharedGroups.length === 0 || pickedGroup === null || owedByMe(null) !== 0);
+  const selectedGroup = pickedGroup !== undefined
+    ? pickedGroup
+    : [...sharedGroups].sort((a, b) => owedByMe(b.id) - owedByMe(a.id))[0]?.id || null;
+  const outstanding = owedByMe(selectedGroup);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!amount || !selectedFriend || isSubmitting) return;
 
-    const totalAmount = parseFloat(amount);
-    if (isNaN(totalAmount) || totalAmount <= 0) return;
+    const totalCents = toCents(parseFloat(amount));
+    if (!(totalCents > 0)) return;
 
+    setError('');
     setIsSubmitting(true);
     try {
-      const splits: Record<string, { paid: number; owed: number }> = {
-        [currentUser.uid]: { paid: totalAmount, owed: 0 },
-        [selectedFriend]: { paid: 0, owed: totalAmount }
-      };
+      const [payerId, receiverId] = received
+        ? [selectedFriend, currentUser.uid]
+        : [currentUser.uid, selectedFriend];
 
       const expenseData = {
         description: 'Payment',
-        amount: totalAmount,
-        payerId: currentUser.uid,
+        amount: fromCents(totalCents),
+        payerId,
+        ...(selectedGroup && { groupId: selectedGroup }),
         participants: [currentUser.uid, selectedFriend],
-        splits,
+        splits: buildSplits(totalCents, { [receiverId]: totalCents }, payerId),
         type: 'settlement' as const,
         paymentMethod
       };
@@ -55,9 +84,11 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
         });
       }
 
+      toast(initialExpense ? 'Payment updated' : 'Payment recorded');
       onClose();
     } catch (error) {
       console.error("Error settling up:", error);
+      setError('The payment was not saved. Check your connection and try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -65,204 +96,154 @@ export default function SettleUpModal({ onClose, prefillUserId, prefillAmount, i
 
   const currencySymbol = getCurrencySymbol(userProfile?.currency);
   const selectedUserUpi = selectedFriend && users[selectedFriend]?.upiId;
-  const upiLink = selectedUserUpi && amount ? `upi://pay?pa=${selectedUserUpi}&pn=${encodeURIComponent(users[selectedFriend]?.displayName || 'Friend')}&am=${amount}` : null;
+  const upiLink = !received && selectedUserUpi && amount ? `upi://pay?pa=${selectedUserUpi}&pn=${encodeURIComponent(users[selectedFriend]?.displayName || 'Friend')}&am=${amount}` : null;
+
+  const isLocked = isSubmitting || isReadOnly;
+  const title = isReadOnly ? 'Payment details' : initialExpense ? 'Edit payment' : 'Settle up';
+  const friendName = selectedFriend ? users[selectedFriend]?.displayName || 'Friend' : 'Choose a person';
+  // Keep the current person selectable even if they have left every shared group.
+  const options = selectedFriend && !friendsIds.includes(selectedFriend) ? [selectedFriend, ...friendsIds] : friendsIds;
+
+  const handleDelete = async () => {
+    if (!initialExpense) return;
+    const confirmed = await confirm({
+      title: 'Delete this payment?',
+      text: `The ${formatMoney(initialExpense.amount, userProfile?.currency)} payment will be removed and balances will change. This can't be undone.`,
+      confirmLabel: 'Delete',
+    });
+    if (!confirmed) return;
+
+    setIsSubmitting(true);
+    try {
+      await deleteExpense(initialExpense.id);
+      toast('Payment deleted');
+      onClose();
+    } catch {
+      setError('The payment was not deleted. Check your connection and try again.');
+      setIsSubmitting(false);
+    }
+  };
+
+  if (options.length === 0) {
+    return (
+      <Modal title={title} onClose={onClose}>
+        <EmptyState icon={Users} title="No one to settle up with yet" text="People appear here once you share a group or an expense." />
+      </Modal>
+    );
+  }
+
+  const me = { name: 'You', initial: userProfile?.displayName, photoURL: userProfile?.photoURL };
+  const friend = { name: friendName, initial: users[selectedFriend]?.displayName, photoURL: users[selectedFriend]?.photoURL };
+
+  const footer = isReadOnly ? (
+    <button type="button" onClick={onClose} className="btn-secondary flex-1">Close</button>
+  ) : (
+    <>
+      {initialExpense && (
+        <button type="button" onClick={handleDelete} disabled={isSubmitting} className="btn-secondary text-negative">Delete</button>
+      )}
+      <button type="submit" form="settle-form" disabled={isSubmitting} className="btn-primary flex-1">
+        {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
+        {isSubmitting ? 'Saving...' : initialExpense ? 'Save changes' : 'Record payment'}
+      </button>
+    </>
+  );
 
   return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
-        <motion.div 
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-md" 
-          onClick={onClose} 
+    <Modal title={title} onClose={onClose} footer={footer}>
+      <form id="settle-form" onSubmit={handleSubmit} className="space-y-5">
+        {/* Who pays whom */}
+        <div className="flex items-center justify-center gap-4 rounded-2xl bg-slate-50 p-4">
+          {(received ? [friend, me] : [me, friend]).map((person, i) => (
+            <React.Fragment key={person.name}>
+              {i === 1 && <ArrowRight aria-label="paid" className="h-5 w-5 shrink-0 text-slate-500" />}
+              <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
+                <Avatar name={person.initial} photoURL={person.photoURL} />
+                <span className="max-w-full truncate text-sm font-medium text-slate-900">{person.name}</span>
+              </div>
+            </React.Fragment>
+          ))}
+        </div>
+
+        <Segmented
+          label="Direction"
+          options={[{ key: 'paid', label: 'I paid' }, { key: 'received', label: 'I got paid' }]}
+          value={received ? 'received' : 'paid'}
+          onChange={key => setReceived(key === 'received')}
+          disabled={isLocked}
         />
-        <motion.div 
-          initial={{ opacity: 0, y: '100%' }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: '100%' }}
-          transition={{ type: 'spring', damping: 28, stiffness: 300 }}
-          className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl glass-strong shadow-2xl overflow-hidden flex flex-col max-h-[90vh] sm:max-h-[85vh] mt-auto sm:mt-0"
-        >
-          <div className="mx-auto mt-3 h-1.5 w-12 rounded-full bg-slate-200 sm:hidden shrink-0" />
 
-          {/* Header */}
-          <div className="flex items-center justify-between border-b border-slate-200/60 px-5 py-4 sm:px-6 sm:py-4 shrink-0">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-slate-100 text-[var(--color-brand)] border border-slate-200">
-                <ArrowRightLeft className="h-4 w-4 sm:h-5 sm:w-5" />
-              </div>
-              <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-                {isReadOnly ? 'Payment Details' : (initialExpense ? 'Edit Payment' : 'Settle up')}
-              </h2>
-            </div>
-            <button onClick={onClose} className="rounded-full p-2 text-slate-400 hover:bg-slate-100/80 hover:text-slate-600 transition-all active-bounce" disabled={isSubmitting}>
-              <X className="h-5 w-5" />
-            </button>
+        <div>
+          <label htmlFor="settle-friend" className="field-label">{received ? 'Paid by' : 'Paid to'}</label>
+          <select id="settle-friend" required value={selectedFriend} onChange={(e) => { setSelectedFriend(e.target.value); setPickedGroup(undefined); }} disabled={isLocked} className="field">
+            <option value="" disabled>Choose a person</option>
+            {options.map(id => (
+              <option key={id} value={id}>{users[id]?.displayName || 'Unknown'}</option>
+            ))}
+          </select>
+        </div>
+
+        {selectedFriend && (
+          <div>
+            <label htmlFor="settle-group" className="field-label">Group</label>
+            <select id="settle-group" value={selectedGroup || ''} onChange={(e) => setPickedGroup(e.target.value || null)} disabled={isLocked} className="field">
+              {groupOptions.map(g => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+              {allowNoGroup && <option value="">No group</option>}
+            </select>
+            {!initialExpense && (
+              <p className="mt-1.5 text-sm text-slate-600">
+                {outstanding > 0
+                  ? `${received ? 'They owe you' : 'You owe them'} ${formatMoney(fromCents(outstanding), userProfile?.currency)} here.`
+                  : `${received ? "They don't" : "You don't"} owe anything here.`}
+              </p>
+            )}
           </div>
+        )}
 
-          <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-5 overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+1.5rem)] sm:pb-6">
-            {/* Avatar exchange */}
-            <div className="flex items-center justify-center gap-5 py-4">
-              <div className="flex flex-col items-center">
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-100 to-emerald-200 text-emerald-700 font-bold text-xl shadow-sm overflow-hidden">
-                  {currentUser.photoURL ? (
-                    <img src={currentUser.photoURL} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
-                  ) : (
-                    currentUser.displayName?.[0]?.toUpperCase() || 'Y'
-                  )}
-                </div>
-                <span className="mt-2 text-xs font-semibold text-slate-500">You</span>
-              </div>
-              <motion.div
-                animate={{ x: [-3, 3, -3] }}
-                transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
-              >
-                <ArrowRightLeft className="h-6 w-6 text-slate-300" />
-              </motion.div>
-              <div className="flex flex-col items-center">
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-100 to-blue-200 text-blue-700 font-bold text-xl shadow-sm overflow-hidden">
-                  {selectedFriend && users[selectedFriend]?.photoURL ? (
-                    <img src={users[selectedFriend].photoURL} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
-                  ) : (
-                    selectedFriend ? users[selectedFriend]?.displayName?.[0]?.toUpperCase() : '?'
-                  )}
-                </div>
-                <span className="mt-2 text-xs font-semibold text-slate-500">
-                  {selectedFriend ? users[selectedFriend]?.displayName?.split(' ')[0] : 'Friend'}
-                </span>
-              </div>
-            </div>
+        <div>
+          <label htmlFor="settle-amount" className="field-label">Amount</label>
+          <div className="relative">
+            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-semibold text-slate-500">{currencySymbol}</span>
+            <input
+              id="settle-amount"
+              type="number"
+              inputMode="decimal"
+              required
+              min="0.01"
+              step="0.01"
+              placeholder="0.00"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              disabled={isLocked}
+              className={clsx('field h-16 text-3xl font-bold sm:text-3xl', currencySymbol.length > 1 ? 'pl-15' : 'pl-11')}
+            />
+          </div>
+        </div>
 
-            {/* Friend select */}
+        <div>
+          <label htmlFor="settle-method" className="field-label">Payment method</label>
+          <select id="settle-method" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} disabled={isLocked} className="field">
+            {['Cash', 'Card', 'UPI', 'Other'].map(m => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </select>
+        </div>
+
+        {selectedFriend && !received && !isReadOnly && (
+          upiLink ? (
             <div>
-              <label className="block text-xs sm:text-sm font-medium text-slate-600 mb-1.5">You paid to:</label>
-              <select
-                required
-                value={selectedFriend}
-                onChange={(e) => setSelectedFriend(e.target.value)}
-                disabled={isSubmitting || isReadOnly}
-                className="w-full rounded-xl border border-slate-200 px-4 py-2.5 sm:py-3 text-sm focus:border-[var(--color-brand)] focus:ring-2 focus:ring-[var(--color-brand)]/20 outline-none transition-all bg-white disabled:opacity-50"
-              >
-                <option value="" disabled>Select a friend...</option>
-                {/* Ensure prefilled user is always displayed even if not in groups */}
-                {prefillUserId && !friendsIds.includes(prefillUserId) && (
-                  <option key={prefillUserId} value={prefillUserId}>{users[prefillUserId]?.displayName || prefillUserId}</option>
-                )}
-                {initialExpense && selectedFriend && !friendsIds.includes(selectedFriend) && (
-                   <option key={selectedFriend} value={selectedFriend}>{users[selectedFriend]?.displayName || selectedFriend}</option>
-                )}
-                {friendsIds.map(id => (
-                  <option key={id} value={id}>{users[id]?.displayName || id}</option>
-                ))}
-              </select>
+              <a href={upiLink} target="_blank" rel="noreferrer" onClick={() => setPaymentMethod('UPI')} className="btn-secondary w-full">Open UPI app to pay</a>
+              <p className="mt-2 text-sm text-slate-600">After you pay, come back and tap {initialExpense ? 'Save changes' : 'Record payment'}.</p>
             </div>
+          ) : !selectedUserUpi && (
+            <p className="text-sm text-slate-600">{friendName} hasn't added a UPI ID, so pay another way and record it here.</p>
+          )
+        )}
 
-            {/* Amount */}
-            <div>
-              <label className="block text-xs sm:text-sm font-medium text-slate-600 mb-1.5">Amount</label>
-              <div className="relative">
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-semibold text-lg">{currencySymbol}</span>
-                <input
-                  type="number"
-                  required
-                  min="0.01"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  disabled={isSubmitting || isReadOnly}
-                  className="w-full rounded-xl border border-slate-200 pl-9 pr-4 py-3 text-xl focus:border-[var(--color-brand)] focus:ring-2 focus:ring-[var(--color-brand)]/20 outline-none transition-all font-bold text-slate-900 bg-white shadow-sm disabled:opacity-50"
-                />
-              </div>
-            </div>
-
-            {/* Payment Method */}
-            <div>
-              <label className="block text-xs sm:text-sm font-medium text-slate-600 mb-1.5">Payment Method</label>
-              <select
-                value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
-                disabled={isSubmitting || isReadOnly}
-                className="w-full rounded-xl border border-slate-200 px-4 py-2.5 sm:py-3 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all bg-white disabled:opacity-50"
-              >
-                <option value="Cash">Cash</option>
-                <option value="Card">Card</option>
-                <option value="UPI">UPI</option>
-                <option value="Other">Other</option>
-              </select>
-            </div>
-
-            {/* Actions */}
-            <div className="flex flex-col gap-3 pt-4 border-t border-slate-200/60 shrink-0">
-              {selectedFriend && !isReadOnly && (
-                upiLink ? (
-                  <a
-                    href={upiLink}
-                    target="_blank"
-                    onClick={() => setPaymentMethod('UPI')}
-                    className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 px-6 py-3 sm:py-2.5 text-sm font-semibold text-white hover:shadow-lg hover:shadow-emerald-500/20 transition-all active-bounce shadow-md"
-                  >
-                     Pay via UPI
-                  </a>
-                ) : (
-                  <button
-                    disabled
-                    className="w-full flex items-center justify-center gap-2 rounded-xl bg-slate-100 px-6 py-3 sm:py-2.5 text-sm font-semibold text-slate-400 cursor-not-allowed border border-slate-200"
-                  >
-                     UPI Not Linked by Friend
-                  </button>
-                )
-              )}
-              <div className="flex flex-col sm:flex-row justify-end gap-3 w-full">
-                {isReadOnly ? (
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="w-full sm:w-auto flex-1 rounded-xl px-5 py-3 sm:py-2.5 text-sm font-semibold text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-colors active-bounce"
-                  >
-                    Close
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (initialExpense && window.confirm("Are you sure you want to delete this payment?")) {
-                          setIsSubmitting(true);
-                          await deleteExpense(initialExpense.id);
-                          setIsSubmitting(false);
-                          onClose();
-                        } else if (!initialExpense) {
-                          onClose();
-                        }
-                      }}
-                      disabled={isSubmitting}
-                      className={`w-full sm:flex-1 rounded-xl px-5 py-3 sm:py-2.5 text-sm font-semibold transition-colors disabled:opacity-50 active-bounce ${initialExpense ? 'text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-100' : 'text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200'}`}
-                    >
-                      {initialExpense ? 'Delete' : 'Cancel'}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isSubmitting}
-                      className="w-full sm:flex-[2] flex items-center justify-center gap-2 rounded-xl gradient-brand px-6 py-3 sm:py-2.5 text-sm font-semibold text-white transition-all shadow-[var(--shadow-glow-brand)] hover:shadow-lg active-bounce disabled:opacity-70"
-                    >
-                      {isSubmitting ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          Saving...
-                        </>
-                      ) : (
-                        initialExpense ? 'Save Changes' : 'Record Payment'
-                      )}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </form>
-        </motion.div>
-      </div>
-    </AnimatePresence>
+        {error && <p role="alert" className="text-sm font-medium text-negative">{error}</p>}
+      </form>
+    </Modal>
   );
 }

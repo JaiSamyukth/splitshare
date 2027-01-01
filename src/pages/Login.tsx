@@ -1,15 +1,19 @@
-import { Navigate } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { motion } from 'motion/react';
 import { useState } from 'react';
 
 export default function Login() {
-  const { currentUser, login, loginError } = useAuth();
+  const { currentUser, loading, login, loginError } = useAuth();
+  const location = useLocation();
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const isInvited = location.state?.from?.startsWith('/join/');
 
   if (currentUser) {
-    return <Navigate to="/dashboard" />;
+    return <Navigate to={location.state?.from || '/dashboard'} replace />;
   }
+  // Still finding out whether someone is signed in, so don't flash the sign-in form at them.
+  if (loading) return <div className="flex h-screen items-center justify-center">Loading...</div>;
 
   const handleLogin = async () => {
     if (isSigningIn) return;
@@ -64,8 +68,8 @@ export default function Login() {
           className="mx-auto w-full max-w-sm pt-4 lg:pt-0"
         >
           <div className="mb-8 lg:mb-10">
-            <h2 className="text-3xl font-bold tracking-tight text-[#1a2d2a] mb-2">Welcome</h2>
-            <p className="text-[#6e8581]">Sign in to your account to continue.</p>
+            <h2 className="text-3xl font-bold tracking-tight text-[#1a2d2a] mb-2">{isInvited ? "You're invited" : 'Welcome'}</h2>
+            <p className="text-[#6e8581]">{isInvited ? 'Sign in to see the group and join it.' : 'Sign in to your account to continue.'}</p>
           </div>
 
           {/* Error message display */}
@@ -73,13 +77,14 @@ export default function Login() {
             <motion.div
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
+              role="alert"
               className="mb-6 rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700 font-medium"
             >
               <p className="flex items-center gap-2">
                 <svg className="h-4 w-4 shrink-0" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.28 7.22a.75.75 0 00-1.06 1.06L8.94 10l-1.72 1.72a.75.75 0 101.06 1.06L10 11.06l1.72 1.72a.75.75 0 101.06-1.06L11.06 10l1.72-1.72a.75.75 0 00-1.06-1.06L10 8.94 8.28 7.22z" clipRule="evenodd" />
                 </svg>
-                Sign-in failed. Please try again.
+                {loginError}
               </p>
             </motion.div>
           )}
@@ -100,7 +105,7 @@ export default function Login() {
           </button>
 
           <p className="mt-8 text-center text-xs text-[#6e8581] font-medium leading-relaxed">
-            By continuing, you agree to our Terms of Service<br className="hidden sm:block" /> and Privacy Policy.
+            By continuing, you agree to our <Link to="/termsandcondition" className="underline">Terms of Service</Link><br className="hidden sm:block" /> and <Link to="/privacy" className="underline">Privacy Policy</Link>.
           </p>
         </motion.div>
       </div>

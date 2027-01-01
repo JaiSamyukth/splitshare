@@ -9,10 +9,19 @@ service cloud.firestore {
     // Document ID: {userId}
     // Fields:
     //   - uid: string (required) - User's unique ID
-    //   - email: string (required) - User's email
     //   - displayName: string (required) - User's display name
+    //   - username: string (optional) - Unique handle others find them by.
+    //     Must match a usernames/{username} document owned by the same user.
+    //   - email: string (legacy) - Only on profiles made before usernames. The app
+    //     removes it at the next sign-in. Emails live in Firebase Auth, for sign-in only.
     //   - photoURL: string (optional) - User's profile picture URL
     //   - createdAt: timestamp (required) - Creation time
+    //
+    // Collection: usernames
+    // Document ID: {username}
+    // Fields:
+    //   - uid: string (required) - Who holds the username
+    //   - createdAt: timestamp (required) - When they claimed it
     //
     // Collection: groups
     // Document ID: {groupId}
@@ -66,11 +75,36 @@ service cloud.firestore {
       return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
     }
 
+    // Keep in step with USERNAME_PATTERN in src/utils/username.ts.
+    function isValidUsername(username) {
+      return username is string && username.matches("^[a-z][a-z0-9_]{2,19}$");
+    }
+
+    // The username on a profile after this write (or batch) commits.
+    function usernameAfter(userId) {
+      return getAfter(/databases/$(database)/documents/users/$(userId)).data.get('username', null);
+    }
+
+    // A profile may only carry a username that its owner holds once the write commits.
+    function holdsUsername(userId, data) {
+      return !('username' in data) ||
+             (isValidUsername(data.username) &&
+              getAfter(/databases/$(database)/documents/usernames/$(data.username)).data.uid == userId);
+    }
+
+    // A set username can be changed but not cleared, and changing it frees the old one.
+    function releasesOldUsername() {
+      return !('username' in resource.data) ||
+             ('username' in request.resource.data &&
+              (request.resource.data.username == resource.data.username ||
+               !existsAfter(/databases/$(database)/documents/usernames/$(resource.data.username))));
+    }
+
     function isValidUser(data) {
-      return hasRequiredFields(['uid', 'email', 'displayName', 'createdAt']) &&
-             hasOnlyAllowedFields(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'currency', 'language', 'upiId']) &&
+      return hasRequiredFields(['uid', 'displayName', 'createdAt']) &&
+             hasOnlyAllowedFields(['uid', 'email', 'username', 'displayName', 'photoURL', 'createdAt', 'currency', 'language', 'upiId']) &&
              data.uid is string && data.uid.size() > 0 && data.uid.size() < 100 &&
-             data.email is string && isValidEmail(data.email) && data.email.size() < 100 &&
+             (!('email' in data) || (data.email is string && isValidEmail(data.email) && data.email.size() < 100)) &&
              data.displayName is string && data.displayName.size() > 0 && data.displayName.size() < 100 &&
              (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() < 1000)) &&
              (!('currency' in data) || (data.currency is string && data.currency.size() == 3)) &&
@@ -81,7 +115,7 @@ service cloud.firestore {
 
     function isValidGroup(data) {
       return hasRequiredFields(['name', 'members', 'createdBy', 'createdAt']) &&
-             hasOnlyAllowedFields(['name', 'members', 'pendingMembers', 'createdBy', 'createdAt']) &&
+             hasOnlyAllowedFields(['name', 'members', 'pendingMembers', 'createdBy', 'createdAt', 'inviteCode']) &&
              data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
              data.members is list && data.members.size() > 0 && data.members.size() <= 100 &&
              (!('pendingMembers' in data) || (data.pendingMembers is list && data.pendingMembers.size() <= 100)) &&
@@ -91,7 +125,7 @@ service cloud.firestore {
 
     function isValidExpense(data) {
       return hasRequiredFields(['description', 'amount', 'date', 'creatorId', 'payerId', 'participants', 'splits', 'createdAt', 'type']) &&
-             hasOnlyAllowedFields(['description', 'amount', 'date', 'creatorId', 'payerId', 'groupId', 'participants', 'splits', 'createdAt', 'type', 'category', 'paymentMethod', 'notes', 'receiptUrl']) &&
+             hasOnlyAllowedFields(['description', 'amount', 'date', 'creatorId', 'payerId', 'groupId', 'participants', 'splits', 'createdAt', 'type', 'category', 'paymentMethod', 'notes', 'receiptUrl', 'splitType']) &&
              data.description is string && data.description.size() > 0 && data.description.size() < 200 &&
              data.amount is number && data.amount >= 0 &&
              data.date is timestamp &&
@@ -105,7 +139,24 @@ service cloud.firestore {
              (!('category' in data) || (data.category is string && data.category.size() < 100)) &&
              (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() < 100)) &&
              (!('notes' in data) || (data.notes is string && data.notes.size() < 1000)) &&
-             (!('receiptUrl' in data) || (data.receiptUrl is string && data.receiptUrl.size() < 1000));
+             (!('receiptUrl' in data) || (data.receiptUrl is string && data.receiptUrl.size() < 1000)) &&
+             (!('splitType' in data) || data.splitType in ['equal', 'exact', 'percentage', 'shares']);
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasOnly(['senderId', 'text', 'createdAt']) &&
+             data.senderId == request.auth.uid &&
+             data.text is string && data.text.size() > 0 && data.text.size() <= 2000 &&
+             data.createdAt == request.time;
+    }
+
+    function isGroupMember(groupId) {
+      return request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
+    }
+
+    // An expense may only be put in a group its author belongs to.
+    function canUseGroup(data) {
+      return !('groupId' in data) || isGroupMember(data.groupId);
     }
 
     // ===============================================================
@@ -113,40 +164,179 @@ service cloud.firestore {
     // ===============================================================
 
     match /users/{userId} {
-      // Users can only read their own profile to protect PII (email).
-      // For searching users by email, we allow reading if authenticated,
-      // but we accept the risk of email exposure for this specific clone app
-      // since we don't have a backend to securely search by email.
-      // Actually, to be secure, we should only allow read if isOwner.
-      // But how do we add friends? We can query users by email.
-      // If we only allow read if isOwner, we can't query by email!
-      // Let's allow read if authenticated. This is a known trade-off for a serverless clone.
+      // Any signed-in user can read profiles, to search by username and show names.
+      // So nothing private belongs here. Emails stay in Firebase Auth.
       allow read: if isAuthenticated();
-      allow create: if isOwner(userId) && isValidUser(request.resource.data) && uidUnchanged();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data) && uidUnchanged() &&
+                    holdsUsername(userId, request.resource.data);
       allow update: if isOwner(userId) && isValidUser(request.resource.data) && uidNotModified() &&
-                    request.resource.data.createdAt == resource.data.createdAt;
+                    request.resource.data.createdAt == resource.data.createdAt &&
+                    holdsUsername(userId, request.resource.data) &&
+                    releasesOldUsername();
       allow delete: if false;
+
+      // When the user last opened each chat. Private to them.
+      match /reads/{chatId} {
+        allow read: if isOwner(userId);
+        allow write: if isOwner(userId) && request.resource.data.keys().hasOnly(['at']) &&
+                     request.resource.data.at == request.time;
+      }
+    }
+
+    match /usernames/{username} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      // Claimed and released only together with the matching change to the owner's profile.
+      allow create: if isAuthenticated() && isValidUsername(username) &&
+                    request.resource.data.keys().hasOnly(['uid', 'createdAt']) &&
+                    request.resource.data.uid == request.auth.uid &&
+                    request.resource.data.createdAt == request.time &&
+                    usernameAfter(request.auth.uid) == username;
+      allow update: if false;
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid &&
+                    usernameAfter(request.auth.uid) != username;
     }
 
     match /groups/{groupId} {
       allow read: if isAuthenticated() && (request.auth.uid in resource.data.members || ('pendingMembers' in resource.data && request.auth.uid in resource.data.pendingMembers));
       allow create: if isAuthenticated() && request.resource.data.createdBy == request.auth.uid &&
-                    request.auth.uid in request.resource.data.members &&
+                    request.resource.data.members == [request.auth.uid] &&
+                    !('inviteCode' in request.resource.data) &&
                     isValidGroup(request.resource.data);
-      allow update: if isAuthenticated() && (request.auth.uid in resource.data.members || ('pendingMembers' in resource.data && request.auth.uid in resource.data.pendingMembers)) &&
+      allow update: if isAuthenticated() &&
                     isValidGroup(request.resource.data) &&
-                    request.resource.data.createdBy == resource.data.createdBy &&
-                    request.resource.data.createdAt == resource.data.createdAt;
+                    request.resource.data.createdAt == resource.data.createdAt &&
+                    (ownerUpdate() || memberUpdate() || inviteAnswer() || linkJoin());
       allow delete: if isAuthenticated() && resource.data.createdBy == request.auth.uid;
+
+      function pending(data) {
+        return data.get('pendingMembers', []);
+      }
+
+      function code(data) {
+        return data.get('inviteCode', '');
+      }
+
+      // A new code must come with its invite, so it can't point at another group.
+      function linkIsValid() {
+        return code(request.resource.data) == '' ||
+               code(request.resource.data) == code(resource.data) ||
+               getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.groupId == groupId;
+      }
+
+      // The owner can remove members and hand over the group, but nobody can add
+      // someone as a member: people join by accepting an invite or using the link.
+      function ownerUpdate() {
+        return resource.data.createdBy == request.auth.uid &&
+               resource.data.members.hasAll(request.resource.data.members) &&
+               request.resource.data.createdBy in request.resource.data.members &&
+               linkIsValid();
+      }
+
+      // Members can rename the group, manage invites, turn the link on, and leave.
+      // Only the owner can turn the link off.
+      function memberUpdate() {
+        return request.auth.uid in resource.data.members &&
+               request.resource.data.createdBy == resource.data.createdBy &&
+               (code(resource.data) == '' || code(request.resource.data) == code(resource.data)) &&
+               linkIsValid() &&
+               (request.resource.data.members == resource.data.members ||
+                (request.auth.uid != resource.data.createdBy &&
+                 request.resource.data.members == resource.data.members.removeAll([request.auth.uid])));
+      }
+
+      // An invited person can only accept or decline for themselves.
+      function inviteAnswer() {
+        return request.auth.uid in pending(resource.data) &&
+               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'pendingMembers']) &&
+               pending(request.resource.data) == pending(resource.data).removeAll([request.auth.uid]) &&
+               (request.resource.data.members == resource.data.members ||
+                request.resource.data.members == resource.data.members.concat([request.auth.uid]));
+      }
+
+      // Someone with the link adds only themselves. Knowing the code is proved by the
+      // join record they save under it in the same write.
+      function linkJoin() {
+        return code(resource.data) != '' &&
+               !(request.auth.uid in resource.data.members) &&
+               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'pendingMembers']) &&
+               request.resource.data.members == resource.data.members.concat([request.auth.uid]) &&
+               pending(request.resource.data) == pending(resource.data).removeAll([request.auth.uid]) &&
+               existsAfter(/databases/$(database)/documents/invites/$(resource.data.inviteCode)/joins/$(request.auth.uid));
+      }
+
+      match /messages/{messageId} {
+        allow read: if isAuthenticated() && isGroupMember(groupId);
+        allow create: if isAuthenticated() && isGroupMember(groupId) && isValidMessage(request.resource.data);
+        allow delete: if isAuthenticated() && isGroupMember(groupId) && resource.data.senderId == request.auth.uid;
+      }
+    }
+
+    // Invite links. The document ID is the secret code in the link, so invites can be
+    // opened by code but never listed.
+    match /invites/{inviteCode} {
+      function groupAfter(id) {
+        return getAfter(/databases/$(database)/documents/groups/$(id)).data;
+      }
+      function matchesGroup() {
+        return request.resource.data.keys().hasOnly(['groupId', 'groupName']) &&
+               isGroupMember(request.resource.data.groupId) &&
+               groupAfter(request.resource.data.groupId).get('inviteCode', '') == inviteCode &&
+               groupAfter(request.resource.data.groupId).name == request.resource.data.groupName;
+      }
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated() && inviteCode.size() >= 20 && matchesGroup();
+      // Keeps the name current when the group is renamed.
+      allow update: if isAuthenticated() && request.resource.data.groupId == resource.data.groupId && matchesGroup();
+      allow delete: if isAuthenticated() &&
+                    get(/databases/$(database)/documents/groups/$(resource.data.groupId)).data.createdBy == request.auth.uid;
+
+      match /joins/{userId} {
+        allow read: if false;
+        allow create, update: if isOwner(userId) && request.resource.data.keys().hasOnly(['at']) &&
+                      request.resource.data.at == request.time;
+      }
+    }
+
+    // One chat per pair of people. The ID is both user IDs, sorted and joined with "_".
+    match /chats/{chatId} {
+      function isParticipant() {
+        return isAuthenticated() && chatId.split('_').size() == 2 && request.auth.uid in chatId.split('_');
+      }
+      allow read: if isAuthenticated() && request.auth.uid in resource.data.participants;
+      allow create, update: if isParticipant() &&
+                    request.resource.data.keys().hasOnly(['participants']) &&
+                    request.resource.data.participants == chatId.split('_') &&
+                    request.resource.data.participants[0] < request.resource.data.participants[1];
+
+      match /messages/{messageId} {
+        allow read: if isParticipant();
+        allow create: if isParticipant() && isValidMessage(request.resource.data);
+        allow delete: if isParticipant() && resource.data.senderId == request.auth.uid;
+      }
+    }
+
+    // Friends made in versions 4 and 5 of the app. New ones aren't created any more,
+    // because anyone can be added by username.
+    match /friendships/{friendshipId} {
+      allow read: if isAuthenticated() && request.auth.uid in resource.data.users;
+      allow write: if false;
     }
 
     match /expenses/{expenseId} {
-      allow read: if isAuthenticated() && request.auth.uid in resource.data.participants;
+      // Group members can read every expense in the group, because working out
+      // who should pay whom needs all of them.
+      allow read: if isAuthenticated() &&
+                  (request.auth.uid in resource.data.participants ||
+                   ('groupId' in resource.data && isGroupMember(resource.data.groupId)));
       allow create: if isAuthenticated() && request.resource.data.creatorId == request.auth.uid &&
                     request.auth.uid in request.resource.data.participants &&
-                    isValidExpense(request.resource.data);
+                    isValidExpense(request.resource.data) &&
+                    canUseGroup(request.resource.data);
       allow update: if isAuthenticated() && request.auth.uid in resource.data.participants &&
                     isValidExpense(request.resource.data) &&
+                    (request.resource.data.get('groupId', '') == resource.data.get('groupId', '') || canUseGroup(request.resource.data)) &&
                     request.resource.data.creatorId == resource.data.creatorId &&
                     request.resource.data.createdAt == resource.data.createdAt;
       allow delete: if isAuthenticated() && request.auth.uid in resource.data.participants;
